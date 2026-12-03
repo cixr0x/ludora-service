@@ -469,7 +469,7 @@ describe('ludora service', () => {
     expect(sql).toContain('= cardinality($7::bigint[])');
     expect(sql).toContain('im.mechanic_id = any($8::bigint[])');
     expect(sql).toContain('= cardinality($8::bigint[])');
-    expect(sql).toContain('order by i.canonical_name asc, i.id asc');
+    expect(sql).toContain(', i.canonical_name asc, i.id asc');
     expect(sql).toContain('limit $9');
     expect(sql).toContain('offset $10');
     expect(selectSql).not.toContain('coalesce(categories.categories');
@@ -481,7 +481,84 @@ describe('ludora service', () => {
     expect(selectSql).toContain('i.max_minutes,');
     expect(selectSql).toContain('case when i.complexity between 1 and 5 then i.complexity when i.weight between 1 and 5 then i.weight end as complexity');
     expect(selectSql).not.toContain('i.rating,');
-    expect(queries[0]?.params).toEqual(['%coffee%', 4, 30, 75, 2, 4, [5, 7], [8, 9], 24, 6]);
+    expect(queries[0]?.params).toEqual([
+      '%coffee%', 4, 30, 75, 2, 4, [5, 7], [8, 9], 24, 6, 'coffee', 'coffee', '[^[:alnum:]]coffee'
+    ]);
+  });
+
+  it('orders lightweight text results by the best title match before paginating', async () => {
+    const query = vi.fn<Database['query']>().mockResolvedValue({ rows: [] });
+
+    const response = await request(createApp({ database: { query } }))
+      .get('/api/items/search-results')
+      .query({ q: 'Café:  &   MÉXICO', limit: 2, offset: 1 });
+
+    expect(response.status).toBe(200);
+    const [rawSql, params] = query.mock.calls[0] ?? [];
+    expect(params).toEqual([
+      '%Café:%', '%&%', '%MÉXICO%', 2, 1, 'cafe and mexico', 'Café: & MÉXICO', '[^[:alnum:]]Café: & MÉXICO'
+    ]);
+    const sql = normalizeSql(rawSql ?? '');
+    expect(sql).toContain("coalesce(nullif(i.normalized_name, ''),");
+    expect(sql).toContain("coalesce(nullif(i.normalized_name_es, ''),");
+    expect(sql).toContain("normalize(nullif(i.canonical_name, ''), nfd)");
+    expect(sql).toContain("normalize(nullif(i.canonical_name_es, ''), nfd)");
+    expect(sql).toContain(
+      'order by case when $6 in (titles.original, titles.spanish) ' +
+      "or i.canonical_name ilike $7 escape '\\' or i.canonical_name_es ilike $7 escape '\\' then 0 " +
+      'when starts_with(titles.original, $6) or starts_with(titles.spanish, $6) ' +
+      "or i.canonical_name ilike ($7 || '%') escape '\\' or i.canonical_name_es ilike ($7 || '%') escape '\\' then 1 " +
+      "when strpos(titles.original, ' ' || $6) > 0 or strpos(titles.spanish, ' ' || $6) > 0 " +
+      'or i.canonical_name ~* $8 or i.canonical_name_es ~* $8 then 2 ' +
+      'else 3 end asc, i.canonical_name asc, i.id asc limit $4 offset $5'
+    );
+  });
+
+  it('treats wildcard and regular expression characters as literal in canonical title ranking', async () => {
+    const query = vi.fn<Database['query']>().mockResolvedValue({ rows: [] });
+
+    const response = await request(createApp({ database: { query } }))
+      .get('/api/items/search-results')
+      .query({ q: String.raw`King’s.(%)_\Dilemma`, limit: 24 });
+
+    expect(response.status).toBe(200);
+    expect(query.mock.calls[0]?.[1]).toEqual([
+      String.raw`%King’s.(\%)\_\\Dilemma%`, 24, 0, 'king s dilemma',
+      String.raw`King’s.(\%)\_\\Dilemma`, String.raw`[^[:alnum:]]King’s\.\(%\)_\\Dilemma`
+    ]);
+  });
+
+  it.each([
+    ['将棋', ['%将棋%', 24, 0, null, '将棋', '[^[:alnum:]]将棋']],
+    ['将棋 RPG', ['%将棋%', '%RPG%', 24, 0, null, '将棋 RPG', '[^[:alnum:]]将棋 RPG']]
+  ])('uses canonical title ranking when catalog normalization would drop letters (%j)', async (q, params) => {
+    const query = vi.fn<Database['query']>().mockResolvedValue({ rows: [] });
+
+    const response = await request(createApp({ database: { query } }))
+      .get('/api/items/search-results')
+      .query({ q, limit: 24 });
+
+    expect(response.status).toBe(200);
+    const [rawSql, queryParams] = query.mock.calls[0] ?? [];
+    expect(queryParams).toEqual(params);
+    expect(normalizeSql(rawSql ?? '')).toMatch(/or i\.canonical_name ilike \$\d escape/);
+  });
+
+  it.each([
+    ['', [24, 0]],
+    ['%_', ['%\\%\\_%', 24, 0]],
+    ['&', ['%&%', 24, 0]]
+  ])('uses alphabetical order when the lightweight search has no title letters or numbers (%j)', async (q, params) => {
+    const query = vi.fn<Database['query']>().mockResolvedValue({ rows: [] });
+
+    const response = await request(createApp({ database: { query } }))
+      .get('/api/items/search-results')
+      .query({ q, limit: 24 });
+
+    expect(response.status).toBe(200);
+    const [rawSql, queryParams] = query.mock.calls[0] ?? [];
+    expect(queryParams).toEqual(params);
+    expect(normalizeSql(rawSql ?? '')).toMatch(/order by i\.canonical_name asc, i\.id asc limit \$\d offset \$\d$/);
   });
 
   it('returns lightweight catalog filter options', async () => {

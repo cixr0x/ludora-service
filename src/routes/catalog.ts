@@ -946,17 +946,66 @@ function buildItemSearchResultsQuery(filters: ItemSearchFilters): { params: unkn
   const { addParam, params, whereSql } = buildItemSearchQueryParts(filters);
   const limitPlaceholder = addParam(filters.limit);
   const offsetPlaceholder = addParam(filters.offset);
+  let titleVariantsSql = '';
+  let titleRankSql = '';
+  if (/[\p{L}\p{N}]/u.test(filters.query)) {
+    const phrase = addParam(normalizeSearchTitle(filters.query));
+    // Some stored normalized titles differ from the canonical spelling.
+    const canonicalQuery = filters.query.replace(/\s+/g, ' ');
+    const canonicalPhrase = addParam(escapeLikeValue(canonicalQuery));
+    const canonicalLaterWord = addParam(`[^[:alnum:]]${canonicalQuery.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`);
+    titleVariantsSql = `
+      cross join lateral (
+        select
+          ${searchTitleVariantSql('i.normalized_name', 'i.canonical_name')} as original,
+          ${searchTitleVariantSql('i.normalized_name_es', 'i.canonical_name_es')} as spanish
+      ) titles`;
+    titleRankSql = `case
+      when ${phrase} in (titles.original, titles.spanish)
+        or i.canonical_name ilike ${canonicalPhrase} escape '\\'
+        or i.canonical_name_es ilike ${canonicalPhrase} escape '\\' then 0
+      when starts_with(titles.original, ${phrase}) or starts_with(titles.spanish, ${phrase})
+        or i.canonical_name ilike (${canonicalPhrase} || '%') escape '\\'
+        or i.canonical_name_es ilike (${canonicalPhrase} || '%') escape '\\' then 1
+      when strpos(titles.original, ' ' || ${phrase}) > 0 or strpos(titles.spanish, ' ' || ${phrase}) > 0
+        or i.canonical_name ~* ${canonicalLaterWord}
+        or i.canonical_name_es ~* ${canonicalLaterWord} then 2
+      else 3
+    end asc, `;
+  }
 
   const sql = `
     select
       ${itemSearchResultSelect}
     from active_item i
+    ${titleVariantsSql}
     where ${whereSql.join('\n      and ')}
-    order by i.canonical_name asc, i.id asc
+    order by ${titleRankSql}i.canonical_name asc, i.id asc
     limit ${limitPlaceholder}
     offset ${offsetPlaceholder}
   `;
   return { params, sql };
+}
+
+// Match normalizeItemName in the admin catalog ingestion flow.
+function normalizeSearchTitle(value: string): string | null {
+  const withoutAccents = value.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  const nonAscii = withoutAccents.replace(/\p{ASCII}/gu, '');
+  // Use the canonical title when normalization would discard whole letters or numbers.
+  if (/[\p{L}\p{N}]/u.test(nonAscii)) return null;
+
+  return withoutAccents
+    .replace(/&/g, ' and ')
+    .replace(/[^a-zA-Z0-9]+/g, ' ')
+    .toLowerCase()
+    .trim() || null;
+}
+
+function searchTitleVariantSql(normalizedColumn: string, canonicalColumn: string): string {
+  return `coalesce(nullif(${normalizedColumn}, ''), btrim(lower(regexp_replace(
+    replace(regexp_replace(normalize(nullif(${canonicalColumn}, ''), NFD) collate "C", U&'[\\0300-\\036f]', '', 'g'), '&', ' and '),
+    '[^a-zA-Z0-9]+', ' ', 'g'
+  ))))`;
 }
 
 function buildLudoscopioQuery(
@@ -1572,7 +1621,11 @@ function integerPathParam(value: string | undefined): number {
 }
 
 function likePattern(value: string): string {
-  return `%${value.replace(/[\\%_]/g, (match) => `\\${match}`)}%`;
+  return `%${escapeLikeValue(value)}%`;
+}
+
+function escapeLikeValue(value: string): string {
+  return value.replace(/[\\%_]/g, '\\$&');
 }
 
 function searchTerms(value: string): string[] {
