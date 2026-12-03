@@ -408,16 +408,21 @@ describe('ludora service', () => {
     expect(queries[0]?.params).toEqual(['%coffee%', 12, 3]);
   });
 
-  it('lists minimal search result items without summary-only fields', async () => {
+  it('lists lightweight search result items with player count, play time, and public complexity', async () => {
     const rows = [
       {
         canonical_name: 'Coffee Rush',
         canonical_name_es: 'Cafeteria',
+        complexity: '2.50',
         id: 77,
         image_url: 'https://cdn.example/coffee.jpg',
         image_url_es: 'https://cdn.example/cafe.jpg',
         is_expansion: false,
         item_type: 'base_game',
+        max_minutes: 45,
+        max_players: 4,
+        min_minutes: 30,
+        min_players: 2,
         parent_item_id: null
       }
     ];
@@ -470,11 +475,11 @@ describe('ludora service', () => {
     expect(selectSql).not.toContain('coalesce(categories.categories');
     expect(selectSql).not.toContain('coalesce(mechanics.mechanics');
     expect(sql).not.toContain('left join lateral');
-    expect(selectSql).not.toContain('i.min_players,');
-    expect(selectSql).not.toContain('i.max_players,');
-    expect(selectSql).not.toContain('i.min_minutes,');
-    expect(selectSql).not.toContain('i.max_minutes,');
-    expect(selectSql).not.toContain('i.complexity,');
+    expect(selectSql).toContain('i.min_players,');
+    expect(selectSql).toContain('i.max_players,');
+    expect(selectSql).toContain('i.min_minutes,');
+    expect(selectSql).toContain('i.max_minutes,');
+    expect(selectSql).toContain('case when i.complexity between 1 and 5 then i.complexity when i.weight between 1 and 5 then i.weight end as complexity');
     expect(selectSql).not.toContain('i.rating,');
     expect(queries[0]?.params).toEqual(['%coffee%', 4, 30, 75, 2, 4, [5, 7], [8, 9], 24, 6]);
   });

@@ -426,6 +426,11 @@ const itemSearchResultSelect = `
   i.image_url_es,
   i.item_type,
   i.parent_item_id,
+  i.min_players,
+  i.max_players,
+  i.min_minutes,
+  i.max_minutes,
+  ${publicComplexitySql} as complexity,
   i.is_expansion
 `;
 
