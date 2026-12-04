@@ -10,7 +10,7 @@ export type Database = {
 };
 
 export function createDatabase(databaseUrl: string): Database {
-  const pool = new pg.Pool(databaseConfig(databaseUrl, 4, 8_000));
+  const pool = new pg.Pool(databaseConfig(databaseUrl, 4, 16_000));
   pool.on('error', (error) => {
     console.error('Idle PostgreSQL connection failed', error.name);
   });
@@ -46,7 +46,7 @@ export function isDatabaseUnavailable(error: unknown): boolean {
 function databaseConfig(databaseUrl: string, max: number, statementTimeout: number): PoolConfig {
   const deadlines = {
     statement_timeout: statementTimeout,
-    lock_timeout: 1_000,
+    lock_timeout: 2_000,
     idle_in_transaction_session_timeout: 60_000
   };
   const fragmentStart = databaseUrl.indexOf('#');
@@ -72,7 +72,7 @@ function databaseConfig(databaseUrl: string, max: number, statementTimeout: numb
   const config: PoolConfig = {
     connectionString,
     max,
-    connectionTimeoutMillis: 2_000,
+    connectionTimeoutMillis: 4_000,
     ...deadlines,
     options: [suppliedOptions, ...deadlineOptions].filter(Boolean).join(' ')
   };

@@ -34,9 +34,9 @@ describe('createDatabase', () => {
     expect(Pool).toHaveBeenCalledWith(expect.objectContaining({
       connectionString: 'postgresql://example',
       max: 4,
-      connectionTimeoutMillis: 2_000,
-      statement_timeout: 8_000,
-      lock_timeout: 1_000,
+      connectionTimeoutMillis: 4_000,
+      statement_timeout: 16_000,
+      lock_timeout: 2_000,
       idle_in_transaction_session_timeout: 60_000,
       ssl: { rejectUnauthorized: false }
     }));
@@ -56,12 +56,12 @@ describe('createDatabase', () => {
     const startup = (client as unknown as { getStartupConf(): Record<string, string> }).getStartupConf();
     expect(startup).toMatchObject({
       application_name: 'example',
-      statement_timeout: '8000',
-      lock_timeout: '1000',
+      statement_timeout: '16000',
+      lock_timeout: '2000',
       idle_in_transaction_session_timeout: '60000'
     });
     expect(startup.options).toContain('-c search_path=custom');
-    expect(startup.options).toMatch(/-c statement_timeout=8000 -c lock_timeout=1000 -c idle_in_transaction_session_timeout=60000$/);
+    expect(startup.options).toMatch(/-c statement_timeout=16000 -c lock_timeout=2000 -c idle_in_transaction_session_timeout=60000$/);
     expect(client.ssl).toEqual({ rejectUnauthorized: false });
   });
 
