@@ -6,6 +6,34 @@ import type { Database } from './db.js';
 import type { EmbeddingClient } from './embeddings.js';
 
 describe('ludora service', () => {
+  it.each([
+    ['57014', 'canceling statement due to statement timeout'],
+    ['55P03', 'canceling statement due to lock timeout'],
+    ['25P03', 'terminating connection due to idle-in-transaction timeout'],
+    ['LUDORA_DB_BUSY', 'database pool is busy'],
+    [undefined, 'timeout exceeded when trying to connect'],
+    [undefined, 'Connection terminated due to connection timeout']
+  ])('returns 503 for a database timeout or overload (%s, %s)', async (code, message) => {
+    const database: Database = {
+      query: async () => { throw Object.assign(new Error(message), { code }); }
+    };
+
+    const response = await request(createApp({ database })).get('/api/front-page');
+
+    expect(response.status).toBe(503);
+    expect(response.body).toEqual({ error: { message: 'Database temporarily unavailable' } });
+  });
+
+  it('keeps unrelated database errors as server errors', async () => {
+    const database: Database = {
+      query: async () => { throw Object.assign(new Error('unexpected database failure'), { code: 'XX000' }); }
+    };
+
+    const response = await request(createApp({ database })).get('/api/front-page');
+
+    expect(response.status).toBe(500);
+  });
+
   const normalizeSql = (sql: string): string => sql.replace(/\s+/g, ' ').trim().toLowerCase();
 
   it('returns health status under the public api prefix', async () => {
@@ -186,14 +214,23 @@ describe('ludora service', () => {
     const database: Database = {
       query: async (sql) => {
         queries.push(sql);
-        return { rows };
+        return {
+          rows: sql.includes('from front_page_categories fpc') ? rows : [{
+            catalog_product_count: 1234,
+            tracked_store_count: 45,
+            private_store_name: 'Internal test data'
+          }]
+        };
       }
     };
 
     const response = await request(createApp({ database })).get('/api/front-page');
 
     expect(response.status).toBe(200);
-    expect(response.body).toEqual({ data: rows });
+    expect(response.body).toEqual({
+      data: rows,
+      meta: { catalog_product_count: 1234, tracked_store_count: 45 }
+    });
     const sql = normalizeSql(queries[0] ?? '');
     expect(sql).toContain('from front_page_categories fpc');
     expect(sql).toContain('fpc.title_display');
@@ -218,6 +255,58 @@ describe('ludora service', () => {
     expect(sql).toContain('order by i.rating desc nulls last, fpci.item_order asc, i.canonical_name asc, i.id asc');
     expect(sql).toContain('order by fpc."order" asc, fpc.id asc');
     expect(sql).not.toContain('select *');
+    const statsSql = normalizeSql(queries[1] ?? '');
+    expect(statsSql).toMatch(/count\(\*\).* from active_item .*has_approved_listing = true/);
+    expect(statsSql).toMatch(/count\(\*\).* from stores .*active = true and \(.*discovery_active = true or .*update_active = true\)/);
+  });
+
+  it('still returns the front-page rows when aggregate counts are unavailable', async () => {
+    const rows = [{ id: 1, title: 'Noche de juegos', products: [] }];
+    const database: Database = {
+      query: async (sql) => {
+        if (sql.includes('from front_page_categories fpc')) return { rows };
+        throw new Error('stats query unavailable');
+      }
+    };
+
+    const response = await request(createApp({ database })).get('/api/front-page');
+
+    expect(response.status).toBe(200);
+    expect(response.body).toEqual({ data: rows });
+  });
+
+  it('returns front-page rows promptly and shares a stalled aggregate query', async () => {
+    const rows = [{ id: 1, title: 'Noche de juegos', products: [] }];
+    const counts = { catalog_product_count: 1234, tracked_store_count: 45 };
+    let completeStats!: (value: { rows: unknown[] }) => void;
+    const pendingStats = new Promise<{ rows: unknown[] }>(resolve => { completeStats = resolve; });
+    let statsQueries = 0;
+    const database: Database = {
+      query: async sql => {
+        if (sql.includes('from front_page_categories fpc')) return { rows };
+        if (++statsQueries === 1) return pendingStats;
+        return { rows: [counts] };
+      }
+    };
+    const app = createApp({ database });
+
+    try {
+      const responses = await Promise.all([
+        request(app).get('/api/front-page').timeout({ deadline: 1500 }),
+        request(app).get('/api/front-page').timeout({ deadline: 1500 })
+      ]);
+      for (const response of responses) {
+        expect(response.status).toBe(200);
+        expect(response.body).toEqual({ data: rows });
+      }
+      expect(await request(app).get('/api/front-page')).toMatchObject({ status: 200, body: { data: rows } });
+      expect(statsQueries).toBe(1);
+    } finally {
+      completeStats({ rows: [counts] });
+    }
+
+    const recovered = await request(app).get('/api/front-page');
+    expect(recovered.body).toEqual({ data: rows, meta: counts });
   });
 
   it('lists active items with taxonomy arrays and text search', async () => {
@@ -319,16 +408,21 @@ describe('ludora service', () => {
     expect(queries[0]?.params).toEqual(['%coffee%', 12, 3]);
   });
 
-  it('lists minimal search result items without summary-only fields', async () => {
+  it('lists lightweight search result items with player count, play time, and public complexity', async () => {
     const rows = [
       {
         canonical_name: 'Coffee Rush',
         canonical_name_es: 'Cafeteria',
+        complexity: '2.50',
         id: 77,
         image_url: 'https://cdn.example/coffee.jpg',
         image_url_es: 'https://cdn.example/cafe.jpg',
         is_expansion: false,
         item_type: 'base_game',
+        max_minutes: 45,
+        max_players: 4,
+        min_minutes: 30,
+        min_players: 2,
         parent_item_id: null
       }
     ];
@@ -375,19 +469,96 @@ describe('ludora service', () => {
     expect(sql).toContain('= cardinality($7::bigint[])');
     expect(sql).toContain('im.mechanic_id = any($8::bigint[])');
     expect(sql).toContain('= cardinality($8::bigint[])');
-    expect(sql).toContain('order by i.canonical_name asc, i.id asc');
+    expect(sql).toContain(', i.canonical_name asc, i.id asc');
     expect(sql).toContain('limit $9');
     expect(sql).toContain('offset $10');
     expect(selectSql).not.toContain('coalesce(categories.categories');
     expect(selectSql).not.toContain('coalesce(mechanics.mechanics');
     expect(sql).not.toContain('left join lateral');
-    expect(selectSql).not.toContain('i.min_players,');
-    expect(selectSql).not.toContain('i.max_players,');
-    expect(selectSql).not.toContain('i.min_minutes,');
-    expect(selectSql).not.toContain('i.max_minutes,');
-    expect(selectSql).not.toContain('i.complexity,');
+    expect(selectSql).toContain('i.min_players,');
+    expect(selectSql).toContain('i.max_players,');
+    expect(selectSql).toContain('i.min_minutes,');
+    expect(selectSql).toContain('i.max_minutes,');
+    expect(selectSql).toContain('case when i.complexity between 1 and 5 then i.complexity when i.weight between 1 and 5 then i.weight end as complexity');
     expect(selectSql).not.toContain('i.rating,');
-    expect(queries[0]?.params).toEqual(['%coffee%', 4, 30, 75, 2, 4, [5, 7], [8, 9], 24, 6]);
+    expect(queries[0]?.params).toEqual([
+      '%coffee%', 4, 30, 75, 2, 4, [5, 7], [8, 9], 24, 6, 'coffee', 'coffee', '[^[:alnum:]]coffee'
+    ]);
+  });
+
+  it('orders lightweight text results by the best title match before paginating', async () => {
+    const query = vi.fn<Database['query']>().mockResolvedValue({ rows: [] });
+
+    const response = await request(createApp({ database: { query } }))
+      .get('/api/items/search-results')
+      .query({ q: 'Café:  &   MÉXICO', limit: 2, offset: 1 });
+
+    expect(response.status).toBe(200);
+    const [rawSql, params] = query.mock.calls[0] ?? [];
+    expect(params).toEqual([
+      '%Café:%', '%&%', '%MÉXICO%', 2, 1, 'cafe and mexico', 'Café: & MÉXICO', '[^[:alnum:]]Café: & MÉXICO'
+    ]);
+    const sql = normalizeSql(rawSql ?? '');
+    expect(sql).toContain("coalesce(nullif(i.normalized_name, ''),");
+    expect(sql).toContain("coalesce(nullif(i.normalized_name_es, ''),");
+    expect(sql).toContain("normalize(nullif(i.canonical_name, ''), nfd)");
+    expect(sql).toContain("normalize(nullif(i.canonical_name_es, ''), nfd)");
+    expect(sql).toContain(
+      'order by case when $6 in (titles.original, titles.spanish) ' +
+      "or i.canonical_name ilike $7 escape '\\' or i.canonical_name_es ilike $7 escape '\\' then 0 " +
+      'when starts_with(titles.original, $6) or starts_with(titles.spanish, $6) ' +
+      "or i.canonical_name ilike ($7 || '%') escape '\\' or i.canonical_name_es ilike ($7 || '%') escape '\\' then 1 " +
+      "when strpos(titles.original, ' ' || $6) > 0 or strpos(titles.spanish, ' ' || $6) > 0 " +
+      'or i.canonical_name ~* $8 or i.canonical_name_es ~* $8 then 2 ' +
+      'else 3 end asc, i.canonical_name asc, i.id asc limit $4 offset $5'
+    );
+  });
+
+  it('treats wildcard and regular expression characters as literal in canonical title ranking', async () => {
+    const query = vi.fn<Database['query']>().mockResolvedValue({ rows: [] });
+
+    const response = await request(createApp({ database: { query } }))
+      .get('/api/items/search-results')
+      .query({ q: String.raw`King’s.(%)_\Dilemma`, limit: 24 });
+
+    expect(response.status).toBe(200);
+    expect(query.mock.calls[0]?.[1]).toEqual([
+      String.raw`%King’s.(\%)\_\\Dilemma%`, 24, 0, 'king s dilemma',
+      String.raw`King’s.(\%)\_\\Dilemma`, String.raw`[^[:alnum:]]King’s\.\(%\)_\\Dilemma`
+    ]);
+  });
+
+  it.each([
+    ['将棋', ['%将棋%', 24, 0, null, '将棋', '[^[:alnum:]]将棋']],
+    ['将棋 RPG', ['%将棋%', '%RPG%', 24, 0, null, '将棋 RPG', '[^[:alnum:]]将棋 RPG']]
+  ])('uses canonical title ranking when catalog normalization would drop letters (%j)', async (q, params) => {
+    const query = vi.fn<Database['query']>().mockResolvedValue({ rows: [] });
+
+    const response = await request(createApp({ database: { query } }))
+      .get('/api/items/search-results')
+      .query({ q, limit: 24 });
+
+    expect(response.status).toBe(200);
+    const [rawSql, queryParams] = query.mock.calls[0] ?? [];
+    expect(queryParams).toEqual(params);
+    expect(normalizeSql(rawSql ?? '')).toMatch(/or i\.canonical_name ilike \$\d escape/);
+  });
+
+  it.each([
+    ['', [24, 0]],
+    ['%_', ['%\\%\\_%', 24, 0]],
+    ['&', ['%&%', 24, 0]]
+  ])('uses alphabetical order when the lightweight search has no title letters or numbers (%j)', async (q, params) => {
+    const query = vi.fn<Database['query']>().mockResolvedValue({ rows: [] });
+
+    const response = await request(createApp({ database: { query } }))
+      .get('/api/items/search-results')
+      .query({ q, limit: 24 });
+
+    expect(response.status).toBe(200);
+    const [rawSql, queryParams] = query.mock.calls[0] ?? [];
+    expect(queryParams).toEqual(params);
+    expect(normalizeSql(rawSql ?? '')).toMatch(/order by i\.canonical_name asc, i\.id asc limit \$\d offset \$\d$/);
   });
 
   it('returns lightweight catalog filter options', async () => {
