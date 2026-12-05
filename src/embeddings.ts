@@ -1,3 +1,5 @@
+import { fetchFromProvider, readProviderResponse } from './apiErrorLogging.js';
+
 export type EmbeddingClient = {
   embed(input: string): Promise<number[]>;
 };
@@ -21,7 +23,7 @@ export function createOpenAIEmbeddingClient({
 }: OpenAIEmbeddingClientOptions): EmbeddingClient {
   return {
     async embed(input: string): Promise<number[]> {
-      const response = await fetch(`${baseUrl}/embeddings`, {
+      const response = await fetchFromProvider('openai', 'embeddings', 1, `${baseUrl}/embeddings`, {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${apiKey}`,
@@ -37,7 +39,7 @@ export function createOpenAIEmbeddingClient({
         throw new Error(`OpenAI embeddings request failed with status ${response.status}`);
       }
 
-      const payload = (await response.json()) as OpenAIEmbeddingResponse;
+      const payload = (await readProviderResponse('openai', 'embeddings', 1, () => response.json())) as OpenAIEmbeddingResponse;
       const embedding = payload.data?.[0]?.embedding;
       if (!Array.isArray(embedding) || !embedding.every((value) => typeof value === 'number')) {
         throw new Error('OpenAI embeddings response did not include a numeric embedding');

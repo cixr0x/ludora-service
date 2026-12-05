@@ -1,3 +1,5 @@
+import { fetchFromProvider, readProviderResponse } from './apiErrorLogging.js';
+
 const MAX_PROMPT_LENGTH = 500;
 const MAX_THEME_LENGTH = 250;
 const MAX_TAXONOMY_IDS = 50;
@@ -110,7 +112,7 @@ export function createOpenAILudoscopioInterpreter(apiKey: string): LudoscopioInt
         categories: taxonomy.categories.map(catalogFields),
         mechanics: taxonomy.mechanics.map(catalogFields)
       };
-      const response = await fetch('https://api.openai.com/v1/responses', {
+      const response = await fetchFromProvider('openai', 'responses', 1, 'https://api.openai.com/v1/responses', {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${apiKey}`,
@@ -138,7 +140,7 @@ export function createOpenAILudoscopioInterpreter(apiKey: string): LudoscopioInt
       });
       if (!response.ok) throw new Error('Ludoscopio interpretation request failed');
 
-      const result = await response.json() as {
+      const result = await readProviderResponse('openai', 'responses', 1, () => response.json()) as {
         status?: string;
         output?: Array<{
           type: string;
