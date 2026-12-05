@@ -1,4 +1,4 @@
-import type { PoolConfig } from 'pg';
+import pg, { type PoolConfig } from 'pg';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const mockPool = (waitingCount = 0) => {
@@ -13,7 +13,7 @@ const mockPool = (waitingCount = 0) => {
   const Pool = vi.fn(function Pool(_config: PoolConfig) {
     return pool;
   });
-  vi.doMock('pg', () => ({ default: { Pool } }));
+  vi.doMock('pg', () => ({ default: { Pool, DatabaseError: pg.DatabaseError } }));
   return { client, pool, Pool };
 };
 
@@ -81,5 +81,19 @@ describe('createDatabase', () => {
 
     await expect(database.query('select 1')).rejects.toMatchObject({ code: 'LUDORA_DB_BUSY' });
     expect(pool.query).not.toHaveBeenCalled();
+  });
+
+  it('identifies a PostgreSQL transport error without replacing the original error', async () => {
+    const { pool } = mockPool();
+    const { createDatabase } = await import('./db.js');
+    const { apiFailureDiagnostics } = await import('./apiFailureDiagnostics.js');
+    const error = Object.assign(new Error('private connection detail'), { code: 'ECONNRESET' });
+    pool.query.mockRejectedValueOnce(error);
+
+    const result = createDatabase('postgresql://example').query('select 1');
+    await expect(result).rejects.toBe(error);
+    expect(apiFailureDiagnostics(error)).toMatchObject({
+      errorSource: 'database', databaseStep: 'pool_query', transportCode: 'ECONNRESET'
+    });
   });
 });
