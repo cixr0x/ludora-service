@@ -12,7 +12,7 @@ export type Database = {
 };
 
 export function createDatabase(databaseUrl: string): Database {
-  const pool = new pg.Pool(databaseConfig(databaseUrl, 4, 16_000));
+  const pool = new pg.Pool(databaseConfig(databaseUrl, 10, 16_000));
   pool.on('error', (error) => {
     console.error('Idle PostgreSQL connection failed', error.name);
   });
