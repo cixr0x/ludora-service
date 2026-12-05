@@ -1,6 +1,7 @@
 import cors from 'cors';
 import express, { Router, type ErrorRequestHandler, type Express } from 'express';
 
+import { createClientErrorReportHandlers, observeApiErrors, requestIdHeader } from './apiErrorLogging.js';
 import { isDatabaseUnavailable, type Database } from './db.js';
 import type { EmbeddingClient } from './embeddings.js';
 import type { LudoscopioInterpreter } from './ludoscopio.js';
@@ -50,7 +51,13 @@ export function createApp({
     app.set('trust proxy', trustProxy ? 1 : false);
   }
 
-  app.use(cors({ origin: corsOrigin }));
+  app.use(cors({ origin: corsOrigin, exposedHeaders: [requestIdHeader] }));
+  api.post(
+    '/client-errors',
+    createStrictPublicApiRateLimiter({ max: 10, windowMs: 60_000 }),
+    ...createClientErrorReportHandlers(['front-page', 'events', 'items', 'contact', 'other'])
+  );
+  api.use(observeApiErrors('/api'));
 
   if (publicApiRateLimit) {
     api.use(createPublicApiRateLimiter(publicApiRateLimit));
@@ -78,6 +85,7 @@ export function createApp({
 
 const jsonErrorHandler: ErrorRequestHandler = (error, _request, response, _next) => {
   if (isJsonParseError(error)) {
+    response.locals.apiFailureCode = 'invalid_json';
     response.status(400).json({
       error: {
         message: 'Invalid JSON body'
@@ -87,6 +95,7 @@ const jsonErrorHandler: ErrorRequestHandler = (error, _request, response, _next)
   }
 
   if (isDatabaseUnavailable(error)) {
+    response.locals.apiFailureCode = 'database_unavailable';
     response.status(503).json({ error: { message: 'Database temporarily unavailable' } });
     return;
   }
