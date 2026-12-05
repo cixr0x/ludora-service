@@ -258,16 +258,21 @@ it('records a late checkout failure without restarting history retention after c
   auto.checkout = true;
 
   const running = Array.from({ length: 10 }, () => database.query('select 1'));
-  const queued = database.query('select 2').catch((error: unknown) => error);
+  let checkoutError: unknown;
+  const checkout = database.query('select 2').catch((error: unknown) => {
+    checkoutError = error;
+  });
   const closing = database.close?.();
   for (const { complete } of queries) complete(undefined, { rows: [] });
   await Promise.all(running);
   await closing;
 
-  await vi.advanceTimersByTimeAsync(4_000);
-  const error = await queued;
-  expect(error).toMatchObject({ message: 'timeout exceeded when trying to connect' });
-  expect(apiFailureDiagnostics(error, true)).toMatchObject({
+  await vi.advanceTimersByTimeAsync(14_999);
+  expect(checkoutError).toBeUndefined();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(checkoutError).toMatchObject({ message: 'timeout exceeded when trying to connect' });
+  await checkout;
+  expect(apiFailureDiagnostics(checkoutError, true)).toMatchObject({
     databaseStep: 'pool_query',
     databasePool: {
       failedOperation: { stage: 'checkout', queryMs: null },

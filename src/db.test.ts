@@ -33,7 +33,7 @@ describe('createDatabase', () => {
     expect(Pool).toHaveBeenCalledWith(expect.objectContaining({
       connectionString: 'postgresql://example',
       max: 10,
-      connectionTimeoutMillis: 4_000,
+      connectionTimeoutMillis: 15_000,
       statement_timeout: 16_000,
       lock_timeout: 2_000,
       idle_in_transaction_session_timeout: 60_000,

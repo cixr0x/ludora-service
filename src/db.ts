@@ -239,7 +239,7 @@ function databaseConfig(databaseUrl: string, max: number, statementTimeout: numb
   const config: PoolConfig = {
     connectionString,
     max,
-    connectionTimeoutMillis: 4_000,
+    connectionTimeoutMillis: 15_000,
     ...deadlines,
     options: [suppliedOptions, ...deadlineOptions].filter(Boolean).join(' ')
   };
