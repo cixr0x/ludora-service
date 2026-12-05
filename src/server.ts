@@ -25,7 +25,8 @@ const app = createApp({
   ludoscopioInterpreter: config.openAiApiKey ? createOpenAILudoscopioInterpreter(config.openAiApiKey) : undefined,
   publicApiRateLimit: config.publicApiRateLimit,
   publicApiStrictRateLimit: config.publicApiStrictRateLimit,
-  trustProxy: config.trustProxy
+  trustProxy: config.trustProxy,
+  trustProxyRequestId: config.trustProxyRequestId
 });
 
 const server = app.listen(config.port, () => {

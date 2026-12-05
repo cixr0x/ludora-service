@@ -67,4 +67,19 @@ describe('public Nginx canonical HTTPS configuration', () => {
     expect(appConfig).not.toContain('/canonical-route');
     expect(appConfig).not.toContain('proxy_intercept_errors on;');
   });
+
+  it('correlates proxy failures without logging request URLs or replacing normal access logs', () => {
+    expect(appConfig.match(/include \/etc\/nginx\/snippets\/ludora-api-trace-location\.conf;/g)).toHaveLength(2);
+    const locationConfig = readFileSync(new URL('../ops/nginx/ludora-api-trace-location.conf', import.meta.url), 'utf8');
+    const httpConfig = readFileSync(new URL('../ops/nginx/ludora-api-trace-http.conf', import.meta.url), 'utf8');
+    expect(locationConfig).toContain('proxy_set_header X-Ludora-Request-Id $request_id;');
+    expect(locationConfig).toContain('proxy_hide_header X-Request-Id;');
+    expect(locationConfig).toContain('add_header X-Request-Id $request_id always;');
+    expect(locationConfig).toContain('access_log /var/log/nginx/access.log;');
+    expect(locationConfig).toContain('ludora_api_failure if=$ludora_api_failed;');
+    expect(httpConfig).toContain('log_format ludora_api_failure escape=json');
+    expect(httpConfig).toContain('"requestId":"$request_id"');
+    expect(httpConfig).toContain('"durationSeconds":$request_time');
+    expect(httpConfig).not.toMatch(/\$(?:request_uri|request_body|query_string|args)\b/);
+  });
 });

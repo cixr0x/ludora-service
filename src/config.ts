@@ -17,6 +17,7 @@ export type Config = {
     windowMs: number;
   };
   trustProxy: boolean;
+  trustProxyRequestId: boolean;
 };
 
 const DEFAULT_EMBEDDING_MODEL = 'text-embedding-3-small';
@@ -53,7 +54,8 @@ export function loadConfig(): Config {
       ),
       max: readPositiveIntegerEnv('PUBLIC_API_STRICT_RATE_LIMIT_MAX', DEFAULT_PUBLIC_API_STRICT_RATE_LIMIT_MAX)
     },
-    trustProxy: readBooleanEnv('TRUST_PROXY', false)
+    trustProxy: readBooleanEnv('TRUST_PROXY', false),
+    trustProxyRequestId: readBooleanEnv('LUDORA_TRUST_PROXY_REQUEST_ID', false)
   };
 }
 

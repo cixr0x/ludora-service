@@ -1,7 +1,8 @@
 import cors from 'cors';
 import express, { Router, type ErrorRequestHandler, type Express } from 'express';
 
-import { createClientErrorReportHandlers, observeApiErrors, requestIdHeader } from './apiErrorLogging.js';
+import { createClientErrorReportHandlers, observeApiErrors, requestIdHeader, suppressApiFailureLog } from './apiErrorLogging.js';
+import { apiFailureDiagnostics } from './apiFailureDiagnostics.js';
 import { isDatabaseUnavailable, type Database } from './db.js';
 import type { EmbeddingClient } from './embeddings.js';
 import type { LudoscopioInterpreter } from './ludoscopio.js';
@@ -30,6 +31,7 @@ type CreateAppOptions = {
   publicApiRateLimit?: RateLimitOptions;
   publicApiStrictRateLimit?: RateLimitOptions;
   trustProxy?: boolean;
+  trustProxyRequestId?: boolean;
   publishedSiteRoot?: string;
 };
 
@@ -42,6 +44,7 @@ export function createApp({
   publicApiRateLimit,
   publicApiStrictRateLimit,
   trustProxy,
+  trustProxyRequestId,
   publishedSiteRoot
 }: CreateAppOptions): Express {
   const app = express();
@@ -51,14 +54,14 @@ export function createApp({
     app.set('trust proxy', trustProxy ? 1 : false);
   }
 
+  app.use('/api', observeApiErrors('/api', trustProxyRequestId));
   app.use(cors({ origin: corsOrigin, exposedHeaders: [requestIdHeader] }));
   api.post(
     '/client-errors',
+    suppressApiFailureLog,
     createStrictPublicApiRateLimiter({ max: 10, windowMs: 60_000 }),
     ...createClientErrorReportHandlers(['front-page', 'events', 'items', 'contact', 'other'])
   );
-  api.use(observeApiErrors('/api'));
-
   if (publicApiRateLimit) {
     api.use(createPublicApiRateLimiter(publicApiRateLimit));
   }
@@ -96,6 +99,7 @@ const jsonErrorHandler: ErrorRequestHandler = (error, _request, response, _next)
 
   if (isDatabaseUnavailable(error)) {
     response.locals.apiFailureCode = 'database_unavailable';
+    response.locals.apiFailureDetails = apiFailureDiagnostics(error, true);
     response.status(503).json({ error: { message: 'Database temporarily unavailable' } });
     return;
   }
@@ -103,6 +107,7 @@ const jsonErrorHandler: ErrorRequestHandler = (error, _request, response, _next)
   const message = error instanceof Error ? error.message : 'Internal server error';
   const httpError = error as HttpError;
   const status = typeof httpError.status === 'number' ? httpError.status : 500;
+  if (status >= 500) response.locals.apiFailureDetails = apiFailureDiagnostics(error);
 
   response.status(status).json({
     error: {

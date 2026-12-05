@@ -1,5 +1,7 @@
 import pg, { type PoolConfig } from 'pg';
 
+import { observeDatabaseOperation } from './apiFailureDiagnostics.js';
+
 export type QueryResult = {
   rows: unknown[];
 };
@@ -19,7 +21,7 @@ export function createDatabase(databaseUrl: string): Database {
       if (pool.waitingCount >= 12) {
         throw Object.assign(new Error('Database pool is busy'), { code: 'LUDORA_DB_BUSY' });
       }
-      const result = await pool.query(text, params);
+      const result = await observeDatabaseOperation('pool_query', () => pool.query(text, params));
       return { rows: result.rows };
     },
     close: () => pool.end()
