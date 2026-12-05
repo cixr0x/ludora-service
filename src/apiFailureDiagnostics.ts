@@ -13,11 +13,11 @@ const transportCodes = new Set([
   'ECONNREFUSED', 'ECONNRESET', 'EHOSTUNREACH', 'ENETUNREACH', 'ENOTFOUND', 'EPIPE', 'ETIMEDOUT',
   'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_BODY_TIMEOUT', 'UND_ERR_SOCKET'
 ]);
-type DatabaseStep = 'pool_query' | 'connect' | 'backpressure';
-const databaseFailures = new WeakMap<Error, { databaseStep: DatabaseStep; snapshot?: DatabasePoolSnapshot }>();
+type DatabaseFailure = { databaseStep?: 'pool_query'; snapshot?: DatabasePoolSnapshot };
+const databaseFailures = new WeakMap<Error, DatabaseFailure>();
 
-export function recordDatabaseFailure(error: Error, databaseStep: DatabaseStep, snapshot?: DatabasePoolSnapshot): void {
-  databaseFailures.set(error, { databaseStep, snapshot });
+export function recordDatabaseFailure(error: Error, details: DatabaseFailure): void {
+  databaseFailures.set(error, details);
 }
 
 function sourceLocation(error: Error): string | undefined {

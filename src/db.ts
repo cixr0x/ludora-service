@@ -77,9 +77,11 @@ class DatabasePool extends pg.Pool {
     if (overloaded) {
       const error = Object.assign(new Error('Database pool is busy'), { code: 'LUDORA_DB_BUSY' });
       const { requestId, sqlFingerprint } = operation;
-      recordDatabaseFailure(error, 'backpressure', this.snapshot({
-        requestId, sqlFingerprint, stage: 'backpressure', checkoutMs: null, queryMs: null
-      }, performance.now()));
+      recordDatabaseFailure(error, {
+        snapshot: this.snapshot({
+          requestId, sqlFingerprint, stage: 'backpressure', checkoutMs: null, queryMs: null
+        }, performance.now())
+      });
       throw error;
     }
 
@@ -128,9 +130,13 @@ class DatabasePool extends pg.Pool {
     const timings = operationTimings(operation, now);
     this.pruneHistory(now);
     if (error instanceof Error) {
-      const step = timings.stage === 'checkout' ? 'connect' : 'pool_query';
-      recordDatabaseFailure(error, step, isDatabaseUnavailable(error) ? this.snapshot(timings, now) : undefined);
+      recordDatabaseFailure(error, {
+        databaseStep: 'pool_query',
+        snapshot: isDatabaseUnavailable(error) ? this.snapshot(timings, now) : undefined
+      });
     }
+    // Queued checkouts can time out after pg has closed the pool.
+    if (this.ended) return;
     if (this.recentOperations.length === maxRecentOperations) this.recentOperations.shift();
     this.recentOperations.push({ finishedAt: now, operation: { ...timings, outcome: error ? 'failure' : 'success' } });
     this.scheduleHistoryPrune(now);

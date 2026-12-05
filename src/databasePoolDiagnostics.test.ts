@@ -55,6 +55,7 @@ async function startApi() {
 }
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
   vi.doUnmock('pg');
   vi.resetModules();
@@ -81,7 +82,7 @@ it('logs a timed-out checkout with the failed request ID and no query execution 
   const line = stderr.mock.calls[0][0];
   expect(JSON.parse(line)).toMatchObject({
     event: 'api_request_failed', status: 503, errorCode: 'database_unavailable',
-    requestId: response.headers['x-request-id'],
+    requestId: response.headers['x-request-id'], databaseStep: 'pool_query',
     databasePool: {
       totalCount: 0, idleCount: 0, waitingCount: 0,
       failedOperation: {
@@ -215,7 +216,9 @@ it('reports pending checkouts when backpressure rejects a request before dispatc
   expect(dispatched).toBe(10);
   expect(queries).toHaveLength(22);
   const line = stderr.mock.calls[0][0];
-  const snapshot = JSON.parse(line).databasePool;
+  const log = JSON.parse(line);
+  expect(log).not.toHaveProperty('databaseStep');
+  const snapshot = log.databasePool;
   expect(snapshot).toMatchObject({
     totalCount: 10, idleCount: 0, waitingCount: 12,
     failedOperation: {
@@ -227,6 +230,51 @@ it('reports pending checkouts when backpressure rejects a request before dispatc
   expect(snapshot.activeOperations.filter((operation: { stage: string }) => operation.stage === 'checkout'))
     .toEqual(Array(12).fill(expect.objectContaining({ checkoutMs: 0, queryMs: null })));
   expect(line.length).toBeLessThan(8_000);
+});
+
+it('keeps the existing database step for a checkout error that returns 500', async () => {
+  const { checkouts, queries } = useDriverWithoutDatabase();
+  const { database, api } = await startApi();
+  const stderr = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+
+  const responsePromise = api.get('/api/items/41/related').then(response => response);
+  await vi.waitFor(() => expect(checkouts).toHaveLength(1));
+  checkouts[0](Object.assign(new Error('private connection address'), { code: 'ECONNREFUSED' }));
+  const response = await responsePromise;
+  await database.close?.();
+
+  expect(response.status).toBe(500);
+  expect(queries).toHaveLength(0);
+  const log = JSON.parse(stderr.mock.calls[0][0]);
+  expect(log).toMatchObject({ errorSource: 'database', transportCode: 'ECONNREFUSED', databaseStep: 'pool_query' });
+  expect(log).not.toHaveProperty('databasePool');
+});
+
+it('records a late checkout failure without restarting history retention after close', async () => {
+  const { auto, queries } = useDriverWithoutDatabase();
+  const { database } = await startApi();
+  const { apiFailureDiagnostics } = await import('./apiFailureDiagnostics.js');
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  auto.checkout = true;
+
+  const running = Array.from({ length: 10 }, () => database.query('select 1'));
+  const queued = database.query('select 2').catch((error: unknown) => error);
+  const closing = database.close?.();
+  for (const { complete } of queries) complete(undefined, { rows: [] });
+  await Promise.all(running);
+  await closing;
+
+  await vi.advanceTimersByTimeAsync(4_000);
+  const error = await queued;
+  expect(error).toMatchObject({ message: 'timeout exceeded when trying to connect' });
+  expect(apiFailureDiagnostics(error, true)).toMatchObject({
+    databaseStep: 'pool_query',
+    databasePool: {
+      failedOperation: { stage: 'checkout', queryMs: null },
+      activeOperations: [], recentOperations: []
+    }
+  });
+  expect(vi.getTimerCount()).toBe(0);
 });
 
 it('preserves the ordinary error log for a database error outside the 503 path', async () => {
