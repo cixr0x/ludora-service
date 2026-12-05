@@ -15,6 +15,10 @@ const reportKeys = new Set(['operation', 'method', 'kind', 'status', 'requestId'
 const reportMethods = new Set(['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE']);
 const networkTimeoutCodes = new Set(['UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_BODY_TIMEOUT']);
 
+export function currentRequestId(): string | undefined {
+  return activeRequestId.getStore();
+}
+
 function writeFailure(event: string, level: 'error' | 'warn', fields: Record<string, unknown>): void {
   console[level](JSON.stringify({ event, level, ...fields }));
 }
@@ -152,7 +156,7 @@ function logOutboundFailure({ startedAt, ...fields }: {
 }): void {
   writeFailure('outbound_api_request_failed', 'error', {
     ...fields,
-    requestId: activeRequestId.getStore(),
+    requestId: currentRequestId(),
     durationMs: Math.round(performance.now() - startedAt)
   });
 }

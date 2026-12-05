@@ -3,6 +3,8 @@ import { basename } from 'node:path';
 
 import pg from 'pg';
 
+import type { DatabasePoolSnapshot } from './db.js';
+
 const moduleDirectory = new URL('.', import.meta.url);
 const sourcePrefixes = [moduleDirectory.href, fileURLToPath(moduleDirectory).replaceAll('\\', '/')];
 const diagnosticFile = basename(fileURLToPath(import.meta.url));
@@ -11,16 +13,11 @@ const transportCodes = new Set([
   'ECONNREFUSED', 'ECONNRESET', 'EHOSTUNREACH', 'ENETUNREACH', 'ENOTFOUND', 'EPIPE', 'ETIMEDOUT',
   'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_BODY_TIMEOUT', 'UND_ERR_SOCKET'
 ]);
-type DatabaseStep = 'pool_query' | 'connect' | 'session_query';
-const databaseSteps = new WeakMap<Error, DatabaseStep>();
+type DatabaseStep = 'pool_query' | 'connect' | 'backpressure';
+const databaseFailures = new WeakMap<Error, { databaseStep: DatabaseStep; snapshot?: DatabasePoolSnapshot }>();
 
-export async function observeDatabaseOperation<T>(step: DatabaseStep, run: () => Promise<T>): Promise<T> {
-  try {
-    return await run();
-  } catch (error) {
-    if (error instanceof Error) databaseSteps.set(error, step);
-    throw error;
-  }
+export function recordDatabaseFailure(error: Error, databaseStep: DatabaseStep, snapshot?: DatabasePoolSnapshot): void {
+  databaseFailures.set(error, { databaseStep, snapshot });
 }
 
 function sourceLocation(error: Error): string | undefined {
@@ -54,7 +51,7 @@ export function apiFailureDiagnostics(error: unknown, databaseUnavailable = fals
   const causeCode = (error.cause as { code?: unknown } | undefined)?.code;
   const transportCode = [code, causeCode].find(value => typeof value === 'string' && transportCodes.has(value));
   const postgresError = error instanceof pg.DatabaseError;
-  const databaseStep = databaseSteps.get(error);
+  const { databaseStep, snapshot } = databaseFailures.get(error) ?? {};
   const databaseError = postgresError || databaseUnavailable || databaseStep !== undefined;
   const sqlState = typeof code === 'string' && (
     (postgresError && /^[A-Z0-9]{5}$/.test(code)) || (databaseUnavailable && knownDatabaseCodes.has(code))
@@ -65,6 +62,7 @@ export function apiFailureDiagnostics(error: unknown, databaseUnavailable = fals
     errorType: databaseError ? 'DatabaseError' : errorType(error),
     sqlState,
     databaseStep,
+    databasePool: databaseUnavailable ? snapshot : undefined,
     databaseCode: databaseUnavailable && code === 'LUDORA_DB_BUSY' ? 'LUDORA_DB_BUSY' : undefined,
     transportCode,
     sourceLocation: sourceLocation(error)
