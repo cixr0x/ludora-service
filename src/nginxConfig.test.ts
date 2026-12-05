@@ -47,6 +47,15 @@ describe('public Nginx canonical HTTPS configuration', () => {
     expect(appConfig).toMatch(/try_files \$uri =404;/);
   });
 
+  it('serves the canonical About HTML and redirects its trailing slash', () => {
+    expect(appConfig).toMatch(
+      /location = \/que-es-ludo-radar \{\s*try_files \$uri\.html =404;\s*add_header Cache-Control "no-cache, no-store, must-revalidate" always;\s*\}/,
+    );
+    expect(appConfig).toMatch(
+      /location = \/que-es-ludo-radar\/ \{\s*return 301 \/que-es-ludo-radar\$is_args\$args;\s*\}/,
+    );
+  });
+
   it('serves generated content and resolves misses against the selected publication', () => {
     expect(appConfig).toContain('location ~ ^/(?:game|juegos-de-mesa|categorias|categoria)(?:/|$)');
     expect(appConfig).toContain('try_files $uri.html @published_route;');
