@@ -6,6 +6,23 @@ import { distinctContributions } from './discovery.js';
 
 const endpoint = '/api/items/discovery';
 
+it('returns up to ten approved base-game cards in BGG ownership order', async () => {
+  const rows = [{ id: 7, canonical_name: 'Azul', canonical_name_es: 'Azul', image_url: null, image_url_es: null }];
+  const query = vi.fn<Database['query']>().mockResolvedValue({ rows });
+  const response = await request(createApp({ database: { query } })).get(endpoint + '/popular');
+  expect(response.status).toBe(200);
+  expect(response.body).toEqual({ data: rows });
+  expect(query).toHaveBeenCalledTimes(1);
+  const [sql] = query.mock.calls[0];
+  expect(sql).toMatch(/select\s+i\.id,\s+i\.canonical_name,\s+i\.canonical_name_es,\s+i\.image_url,\s+i\.image_url_es\s+from active_item i/);
+  expect(sql).toMatch(/join public\.items (\w+) on \1\.id = i\.id/);
+  expect(sql).toContain('i.has_approved_listing = true');
+  expect(sql).toContain('i.is_expansion = false');
+  expect(sql).toContain("i.item_type = 'base_game'");
+  expect(sql).toContain('i.parent_item_id is null');
+  expect(sql).toMatch(/(\w+)\.owned > 0\s+order by \1\.owned desc, i\.id asc\s+limit 10/);
+});
+
 it('reserves one mechanic per credited seed before adding up to three different explanations each', () => {
   const mechanics = ['Compra diferida', 'Trabajadores', 'Construcción de mazos', 'Cartas', 'Recursos', 'Acciones']
     .map((name, index) => ({ id: index + 1, kind: 'mechanic', name }));

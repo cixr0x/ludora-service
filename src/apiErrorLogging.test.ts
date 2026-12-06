@@ -77,7 +77,7 @@ it('accepts safe browser failure metadata and rejects additional fields', async 
   }
 });
 
-it.each(['/api/items/discovery', '/api/items/discovery/guide'])('accepts the browser diagnostic label %s without a query', async (endpoint) => {
+it.each(['/api/items/discovery', '/api/items/discovery/guide', '/api/items/discovery/popular'])('accepts the browser diagnostic label %s without a query', async (endpoint) => {
   const stdout = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
   try {
     const api = request(createApp({ database: { query: async () => ({ rows: [] }) } }));

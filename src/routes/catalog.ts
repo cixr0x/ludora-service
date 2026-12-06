@@ -283,6 +283,15 @@ export function createCatalogRouter(database: Database, options: CatalogRouterOp
     }
   });
 
+  router.get('/items/discovery/popular', async (_request, response, next) => {
+    try {
+      const result = await database.query(popularDiscoveryItemsSql);
+      response.json({ data: result.rows });
+    } catch (error) {
+      next(error);
+    }
+  });
+
   router.get('/items/discovery', async (request, response, next) => {
     const { mode, ids } = request.query;
     const seedIds = discoverySeedIds(mode, ids);
@@ -1359,6 +1368,16 @@ const storeItemClickSql = `
   values ($1, date_trunc('hour', now()), 1)
   on conflict (store_item_id, clicked_hour)
   do update set click_count = store_item_click_stats.click_count + 1
+`;
+
+const popularDiscoveryItemsSql = `
+  select ${relatedItemSelect}
+  from active_item i
+  join public.items item on item.id = i.id
+  where ${relatedBaseGameConditions}
+    and item.owned > 0
+  order by item.owned desc, i.id asc
+  limit 10
 `;
 
 const relatedItemsSql = `
