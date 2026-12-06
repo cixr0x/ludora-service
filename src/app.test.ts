@@ -457,6 +457,7 @@ describe('ludora service', () => {
     expect(selectSql).toContain('i.item_type');
     expect(selectSql).toContain('i.parent_item_id');
     expect(selectSql).toContain('i.is_expansion');
+    expect(sql).not.toContain('short_description');
     expect(sql).toContain('i.has_approved_listing = true');
     expect(sql).toContain("concat_ws(' ', i.canonical_name, i.canonical_name_es, i.normalized_name, i.normalized_name_es) ilike $1 escape '\\'");
     expect(sql).toContain('coalesce(i.min_players, i.max_players) <= $2');

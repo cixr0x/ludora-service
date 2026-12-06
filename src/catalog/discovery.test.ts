@@ -66,6 +66,28 @@ it('returns a valid empty mixture with ordered seeds and a bounded recommendatio
   expect(query.mock.calls[0][1]).toEqual([[8, 7], 24]);
 });
 
+it.each([['similar', [7]], ['mix', [7, 8]]])('includes card data only on bounded %s results', async (mode, ids) => {
+  const seeds = ids.map(id => ({ id, canonical_name: 'Seed' }));
+  const card = {
+    id: 11, canonical_name: 'Cascadia', min_players: 1, max_players: 4, min_minutes: 30, max_minutes: 45,
+    complexity: 1.9, item_type: 'base_game', parent_item_id: null, is_expansion: false,
+    short_description: 'Construye hábitats y reúne fauna.',
+    sources: [{ seed_id: 7, traits: [{ id: 1, kind: 'mechanic', name: 'Losetas' }] }]
+  };
+  const query = vi.fn<Database['query']>().mockResolvedValue({ rows: [{ seeds, results: [card] }] });
+  const response = await request(createApp({ database: { query } })).get(`${endpoint}?mode=${mode}&ids=${ids.join(',')}`);
+  expect(response.status).toBe(200);
+  expect(response.body.data).toEqual({ seeds, results: [card] });
+  expect(query).toHaveBeenCalledTimes(1);
+  const [sql, params] = query.mock.calls[0];
+  expect(params).toEqual([ids, 24]);
+  const ranked = sql.slice(sql.indexOf('ranked as ('), sql.indexOf('reasons as ('));
+  for (const field of ['i.min_players', 'i.max_players', 'i.min_minutes', 'i.max_minutes', ' as complexity', 'i.is_expansion']) {
+    expect(ranked).toContain(field);
+  }
+  expect(sql).toMatch(/limit \$2[\s\S]+card_details\.short_description[\s\S]+left join public\.items card_details on card_details\.id = r\.id/);
+});
+
 it('counts a shared generic mechanic once and assigns distinct evidence to as many seeds as possible', async () => {
   const solo = { id: 1, kind: 'mechanic', name: 'Solo' };
   const deck = { id: 2, kind: 'mechanic', name: 'Deck' };

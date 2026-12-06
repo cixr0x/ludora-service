@@ -1,4 +1,4 @@
-import { relatedBaseGameConditions } from './publicItem.js';
+import { itemSearchResultSelect, relatedBaseGameConditions } from './publicItem.js';
 
 export type DiscoveryMode = 'similar' | 'mix';
 
@@ -113,7 +113,7 @@ export function discoverySql(mode: DiscoveryMode): string {
       ${mix ? 'having count(*) >= 2 and min(first_trait) <> max(last_trait)' : ''}
     ),
     ranked as (
-      select i.id, i.canonical_name, i.canonical_name_es, i.image_url, i.image_url_es,
+      select ${itemSearchResultSelect},
         row_number() over (order by ${ranking}, i.rating desc nulls last, i.canonical_name asc, i.id asc) as position
       from scores r join active_item i on i.id = r.item_id
       where ${relatedBaseGameConditions}
@@ -140,7 +140,10 @@ export function discoverySql(mode: DiscoveryMode): string {
     )
     select
       (select coalesce(jsonb_agg(to_jsonb(s) - 'position' order by s.position), '[]') from seeds s) as seeds,
-      (select coalesce(jsonb_agg((to_jsonb(r) - 'position') || jsonb_build_object('sources', e.sources) order by r.position), '[]')
-        from ranked r join explanations e on e.item_id = r.id) as results
+      (select coalesce(jsonb_agg((to_jsonb(r) - 'position') || jsonb_build_object(
+          'sources', e.sources, 'short_description', card_details.short_description
+        ) order by r.position), '[]')
+        from ranked r join explanations e on e.item_id = r.id
+        left join public.items card_details on card_details.id = r.id) as results
   `;
 }

@@ -16,7 +16,7 @@ const taxonomy = {
   mechanics: [{ id: 8, name: 'Tile Placement', name_es: 'Colocación de losetas' }]
 };
 
-const game = { id: '77', canonical_name: 'Sea Salt & Paper', categories: [], mechanics: [] };
+const game = { id: '77', canonical_name: 'Sea Salt & Paper', short_description: 'Colecciona figuras de papel.', categories: [], mechanics: [] };
 
 const comparisonTaxonomy = {
   categories: [
@@ -78,6 +78,7 @@ describe('Ludoscopio hybrid search', () => {
     expect(sql).toMatch(/coalesce\(i\.min_minutes, i\.max_minutes\) <= \$6\).*<= \$9 order by semantic_distance asc, i\.canonical_name asc, i\.id asc limit \$10/);
     expect(sql).toContain('coalesce(i.min_minutes, i.max_minutes) > 0');
     expect(sql).toContain('coalesce(i.max_minutes, i.min_minutes) >= coalesce(i.min_minutes, i.max_minutes)');
+    expect(sql).toMatch(/limit \$10 \) select .*card_details\.short_description.*from candidates i left join public\.items card_details on card_details\.id = i\.id/);
     expect(params).toEqual([4, 1, 2, [5], [8], 44, '[0.1,0.2]', 'text-embedding-3-small', 0.62, 7]);
   });
 
@@ -175,6 +176,7 @@ describe('Ludoscopio hybrid search', () => {
     const sql = normalizeSql(rawSql);
     expect(sql).toMatch(/= cardinality\(\$1::bigint\[\]\) order by .*rank desc, i\.canonical_name asc, i\.id asc limit \$4/);
     expect(sql).toMatch(/order by .*rank desc, i\.canonical_name asc, i\.id asc$/);
+    expect(sql).toMatch(/limit \$4 \) select .*card_details\.short_description.*from candidates join active_item i on i\.id = candidates\.id left join public\.items card_details on card_details\.id = i\.id/);
     expect(sql).not.toContain('item_search_embeddings');
     expect(interpret).not.toHaveBeenCalled();
     expect(embed).not.toHaveBeenCalled();
@@ -190,6 +192,7 @@ describe('Ludoscopio hybrid search', () => {
       } }
     });
     expect(query.mock.lastCall?.[0]).toMatch(/lower\(btrim\(i\.canonical_name\)\).*lower\(btrim\(i\.canonical_name_es\)\)/s);
+    expect(normalizeSql(query.mock.lastCall![0])).toMatch(/limit \$2 \) select .*card_details\.short_description.*from candidates i left join public\.items card_details on card_details\.id = i\.id/);
     expect(interpret).not.toHaveBeenCalled();
     expect(embed).not.toHaveBeenCalled();
   });

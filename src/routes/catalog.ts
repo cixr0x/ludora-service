@@ -2,7 +2,7 @@ import { Router } from 'express';
 
 import type { Database } from '../db.js';
 import { discoverySeedIds, discoverySql, distinctContributions, type DiscoveryResponse } from '../catalog/discovery.js';
-import { publicComplexitySql, relatedBaseGameConditions } from '../catalog/publicItem.js';
+import { itemSearchResultSelect, publicComplexitySql, relatedBaseGameConditions } from '../catalog/publicItem.js';
 import { guideParameters, guideSql } from '../catalog/guide.js';
 import { publicOfferAvailabilitySql } from '../catalog/offerVisibility.js';
 import type { EmbeddingClient } from '../embeddings.js';
@@ -457,22 +457,6 @@ const itemSummarySelect = `
   i.image_url,
   i.image_url_es,
   i.has_approved_listing,
-  i.is_expansion
-`;
-
-const itemSearchResultSelect = `
-  i.id,
-  i.canonical_name,
-  i.canonical_name_es,
-  i.image_url,
-  i.image_url_es,
-  i.item_type,
-  i.parent_item_id,
-  i.min_players,
-  i.max_players,
-  i.min_minutes,
-  i.max_minutes,
-  ${publicComplexitySql} as complexity,
   i.is_expansion
 `;
 
@@ -1135,12 +1119,14 @@ function buildLudoscopioQuery(
     )
     select
       ${hasSuggestions ? `${itemSelect}, candidates.semantic_distance` : 'i.*'},
+      card_details.short_description,
       coalesce(categories.categories, '[]'::jsonb) as categories,
       coalesce(mechanics.mechanics, '[]'::jsonb) as mechanics,
       coalesce(families.families, '[]'::jsonb) as families,
       coalesce(designers.designers, '[]'::jsonb) as designers,
       coalesce(publishers.publishers, '[]'::jsonb) as publishers
     ${hasSuggestions ? 'from candidates join active_item i on i.id = candidates.id' : 'from candidates i'}
+    left join public.items card_details on card_details.id = i.id
     ${taxonomyLateralSql}
     ${publicMetadataLateralSql}
     order by ${orderSql}
