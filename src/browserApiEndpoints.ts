@@ -8,6 +8,8 @@ export const browserApiEndpoints = new Set([
   '/api/items/:id',
   '/api/items/:id/expansions',
   '/api/items/:id/related',
+  '/api/items/discovery',
+  '/api/items/discovery/guide',
   '/api/items/filter-options',
   '/api/items/ludoscopio',
   '/api/items/search-results',

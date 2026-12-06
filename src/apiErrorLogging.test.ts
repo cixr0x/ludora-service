@@ -76,3 +76,17 @@ it('accepts safe browser failure metadata and rejects additional fields', async 
     stdout.mockRestore();
   }
 });
+
+it.each(['/api/items/discovery', '/api/items/discovery/guide'])('accepts the browser diagnostic label %s without a query', async (endpoint) => {
+  const stdout = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+  try {
+    const api = request(createApp({ database: { query: async () => ({ rows: [] }) } }));
+    const report = { operation: 'items', method: 'GET', kind: 'network', endpoint };
+    expect((await api.post('/api/client-errors').send(report)).status).toBe(204);
+    expect((await api.post('/api/client-errors').send({ ...report, endpoint: `${endpoint}?private=secret` })).status).toBe(400);
+    expect(stdout).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(stdout.mock.calls[0][0])).toMatchObject({ event: 'browser_api_request_failed', ...report });
+  } finally {
+    stdout.mockRestore();
+  }
+});
