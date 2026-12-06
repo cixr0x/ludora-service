@@ -1,20 +1,19 @@
-import type { PoolConfig } from 'pg';
+import pg, { type PoolConfig } from 'pg';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const mockPool = (waitingCount = 0) => {
-  const client = { query: vi.fn(), release: vi.fn() };
-  const pool = {
-    connect: vi.fn().mockResolvedValue(client),
-    end: vi.fn(),
-    on: vi.fn(),
-    query: vi.fn().mockResolvedValue({ rows: [] }),
-    waitingCount
-  };
-  const Pool = vi.fn(function Pool(_config: PoolConfig) {
-    return pool;
+  const query = vi.fn().mockResolvedValue({ rows: [] });
+  const Pool = vi.fn(class Pool {
+    waitingCount = waitingCount;
+    idleCount = 0;
+    totalCount = 0;
+    query = query;
+    on = vi.fn();
+
+    constructor(_config: PoolConfig) {}
   });
-  vi.doMock('pg', () => ({ default: { Pool } }));
-  return { client, pool, Pool };
+  vi.doMock('pg', () => ({ default: { Pool, DatabaseError: pg.DatabaseError } }));
+  return { query, Pool };
 };
 
 describe('createDatabase', () => {
@@ -33,10 +32,10 @@ describe('createDatabase', () => {
 
     expect(Pool).toHaveBeenCalledWith(expect.objectContaining({
       connectionString: 'postgresql://example',
-      max: 4,
-      connectionTimeoutMillis: 2_000,
-      statement_timeout: 8_000,
-      lock_timeout: 1_000,
+      max: 10,
+      connectionTimeoutMillis: 15_000,
+      statement_timeout: 16_000,
+      lock_timeout: 2_000,
       idle_in_transaction_session_timeout: 60_000,
       ssl: { rejectUnauthorized: false }
     }));
@@ -56,12 +55,12 @@ describe('createDatabase', () => {
     const startup = (client as unknown as { getStartupConf(): Record<string, string> }).getStartupConf();
     expect(startup).toMatchObject({
       application_name: 'example',
-      statement_timeout: '8000',
-      lock_timeout: '1000',
+      statement_timeout: '16000',
+      lock_timeout: '2000',
       idle_in_transaction_session_timeout: '60000'
     });
     expect(startup.options).toContain('-c search_path=custom');
-    expect(startup.options).toMatch(/-c statement_timeout=8000 -c lock_timeout=1000 -c idle_in_transaction_session_timeout=60000$/);
+    expect(startup.options).toMatch(/-c statement_timeout=16000 -c lock_timeout=2000 -c idle_in_transaction_session_timeout=60000$/);
     expect(client.ssl).toEqual({ rejectUnauthorized: false });
   });
 
@@ -75,11 +74,11 @@ describe('createDatabase', () => {
   });
 
   it('rejects overload before adding work to the pool queue', async () => {
-    const { pool } = mockPool(12);
+    const { query } = mockPool(12);
     const { createDatabase } = await import('./db.js');
     const database = createDatabase('postgresql://example');
 
     await expect(database.query('select 1')).rejects.toMatchObject({ code: 'LUDORA_DB_BUSY' });
-    expect(pool.query).not.toHaveBeenCalled();
+    expect(query).not.toHaveBeenCalled();
   });
 });
