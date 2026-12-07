@@ -32,7 +32,8 @@ function optionalInteger(value: unknown, max: number): number | null | undefined
 export function guideParameters(query: Record<string, unknown>): unknown[] | undefined {
   const { players, minutes = 'any', complexity = 'any', style = 'any', mood = 'any',
     age = 'any', reading = 'any', budget = 'any', interaction = 'any' } = query;
-  if (typeof players !== 'string' || !/^[1-9]\d?$/.test(players)) return;
+  const largeGroup = players === '6+';
+  if (typeof players !== 'string' || (!largeGroup && !/^[1-9]\d?$/.test(players))) return;
   if (typeof minutes !== 'string' || !['any', '15', '30', '45', '60', '90', '120', '180'].includes(minutes)) return;
   if (typeof complexity !== 'string' || !levels.has(complexity) || typeof style !== 'string' || !styles.has(style)) return;
   if (typeof mood !== 'string' || typeof reading !== 'string' || !readingLevels.has(reading) ||
@@ -42,9 +43,9 @@ export function guideParameters(query: Record<string, unknown>): unknown[] | und
   const maxAge = optionalInteger(age, 99);
   const maxBudget = optionalInteger(budget, 1_000_000);
   if (!moodTraits || maxAge === undefined || maxBudget === undefined) return;
-  return [Number(players), minutes === 'any' ? null : Number(minutes), range?.[0] ?? null, range?.[1] ?? null,
+  return [largeGroup ? 6 : Number(players), minutes === 'any' ? null : Number(minutes), range?.[0] ?? null, range?.[1] ?? null,
     styles.get(style), maxAge, readingLevels.get(reading), maxBudget, moodTraits.categories, moodTraits.mechanics,
-    interactions.get(interaction), style === 'competitive'];
+    interactions.get(interaction), style === 'competitive', largeGroup];
 }
 
 // Match the public price convention of preferring the source URL, then the listing URL.
@@ -94,7 +95,7 @@ export const guideSql = `
     left join mechanic_matches mechanics on mechanics.item_id = i.id
     left join mood_categories categories on categories.item_id = i.id
     where ${relatedBaseGameConditions}
-      and i.min_players between 1 and $1 and i.max_players >= $1
+      and i.min_players between 1 and (case when $13::boolean then i.max_players else $1 end) and i.max_players >= $1
       and ($2::integer is null or (i.max_minutes > 0 and i.max_minutes <= $2))
       and ($3::numeric is null or ((${publicComplexitySql}) > $3 and (${publicComplexitySql}) <= $4::numeric))
       and (cardinality($5::text[]) = 0 or mechanics.matched_style is not null)

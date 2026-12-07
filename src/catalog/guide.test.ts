@@ -5,7 +5,8 @@ import type { Database } from '../db.js';
 
 const endpoint = '/api/items/discovery/guide';
 it.each([
-  'players=0', 'players=4.5', 'players=2&minutes=banana', 'players=2&complexity=99', 'players=2&style=unknown',
+  'players=0', 'players=4.5', 'players=100', 'players=6+', 'players=7%2B',
+  'players=2&minutes=banana', 'players=2&complexity=99', 'players=2&style=unknown',
   'players=2&mood=unknown', 'players=2&age=0', 'players=2&reading=6', 'players=2&budget=-1', 'players=2&interaction=unknown'
 ])('rejects unsupported questionnaire answers %s', async answers => {
   const query = vi.fn<Database['query']>();
@@ -22,12 +23,12 @@ it('honors group size, maximum duration, learning difficulty, and the canonical 
   expect(response.body.data).toEqual(rows);
   const [sql, params] = query.mock.calls[0];
   expect(sql).toContain('i.max_minutes <= $2');
-  expect(sql).toContain('i.min_players between 1 and $1');
+  expect(sql).toContain('i.min_players between 1 and (case when $13::boolean then i.max_players else $1 end)');
   expect(sql).toContain('i.max_players >= $1');
   expect(sql).toContain('limit 3');
   expect(sql).toMatch(/limit 3[\s\S]+card_details\.short_description[\s\S]+left join public\.items card_details on card_details\.id = i\.id/);
   expect(sql).toContain('i.is_expansion');
-  expect(params).toEqual([4, 45, 0, 2, ['Cooperative Game'], null, null, null, [], [], [], false]);
+  expect(params).toEqual([4, 45, 0, 2, ['Cooperative Game'], null, null, null, [], [], [], false, false]);
 });
 
 it('applies explicit age, reading and public MXN price limits and ranks positive mood and interaction evidence', async () => {
@@ -42,7 +43,7 @@ it('applies explicit age, reading and public MXN price limits and ranks positive
   const [sql, params] = query.mock.calls[0];
   expect(params?.slice(0, 4)).toEqual([3, null, null, null]);
   expect(params?.[4]).toEqual(expect.arrayContaining(['Race', 'End Game Bonuses']));
-  expect(params?.slice(5)).toEqual([8, 2, 500, ['Puzzle'], ['Pattern Building', 'Tile Placement'], ['Worker Placement', 'Open Drafting'], true]);
+  expect(params?.slice(5)).toEqual([8, 2, 500, ['Puzzle'], ['Pattern Building', 'Tile Placement'], ['Worker Placement', 'Open Drafting'], true, false]);
   expect(sql).toContain('i.min_age between 1 and $6');
   expect(sql).toContain('language.language_dependence between 1 and $7');
   expect(sql).toContain('si.price > 0 and si.price <= $8');
@@ -57,12 +58,25 @@ it('applies explicit age, reading and public MXN price limits and ranks positive
 });
 
 it.each([
-  ['players=1', [1, null, null, null, [], null, null, null, [], [], [], false]],
+  ['players=1', [1, null, null, null, [], null, null, null, [], [], [], false, false]],
   ['players=3&style=negotiation&mood=any&age=any&reading=any&budget=any&interaction=any',
-    [3, null, null, null, ['Negotiation'], null, null, null, [], [], [], false]]
+    [3, null, null, null, ['Negotiation'], null, null, null, [], [], [], false, false]]
 ])('keeps legacy or skipped answers valid for %s', async (answers, params) => {
   const query = vi.fn<Database['query']>().mockResolvedValue({ rows: [] });
   const response = await request(createApp({ database: { query } })).get(`${endpoint}?${answers}`);
   expect(response.status).toBe(200);
   expect(query.mock.calls[0][1]).toEqual(params);
 });
+
+it.each([['6%2B', 6, true], ['6', 6, false], ['8', 8, false], ['99', 99, false]])(
+  'uses a bound range flag for players=%s without reinterpreting exact legacy counts', async (players, minimum, largeGroup) => {
+    const rows = largeGroup || minimum === 8 ? [{ id: 7, canonical_name: 'Juego para grupos', min_players: 7, max_players: 10 }] : [];
+    const query = vi.fn<Database['query']>().mockResolvedValue({ rows });
+    const response = await request(createApp({ database: { query } })).get(`${endpoint}?players=${players}`);
+    expect(response.status).toBe(200);
+    expect(response.body.data).toEqual(rows);
+    const [, params] = query.mock.calls[0];
+    expect(params?.[0]).toBe(minimum);
+    expect(params?.[12]).toBe(largeGroup);
+  }
+);
