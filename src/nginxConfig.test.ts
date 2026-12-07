@@ -47,6 +47,13 @@ describe('public Nginx canonical HTTPS configuration', () => {
     expect(appConfig).toMatch(/try_files \$uri =404;/);
   });
 
+  it('serves Discovery artwork from the published UI and returns 404 for missing files', () => {
+    expect(appConfig).toContain('root /opt/ludora/ludora-ui/dist;');
+    expect(appConfig).toMatch(
+      /location \/discovery-tools\/ \{\s*try_files \$uri =404;\s*\}/,
+    );
+  });
+
   it('serves the canonical About HTML and redirects its trailing slash', () => {
     expect(appConfig).toMatch(
       /location = \/que-es-ludo-radar \{\s*try_files \$uri\.html =404;\s*add_header Cache-Control "no-cache, no-store, must-revalidate" always;\s*\}/,
