@@ -8,3 +8,7 @@ const whitespaceSql = `U&'\\${whitespaceCodePoints.join('\\')}'`;
 const availabilitySql = `translate(coalesce(si.availability, ''), ${whitespaceSql}, repeat(' ', ${whitespaceCodePoints.length}))`;
 
 export const publicOfferAvailabilitySql = `${availabilitySql} !~* '^ *(unavailable|no(_|[ -]+)disponible) *$'`;
+
+export const publicInStockOfferSql = `regexp_replace(lower(btrim(${availabilitySql})), '[ -]+', '_', 'g') in (
+  'available', 'in_stock', 'instock', 'disponible', 'low_stock', 'pocas_unidades'
+)`;
