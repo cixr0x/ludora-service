@@ -115,7 +115,8 @@ export function createCatalogRouter(database: Database, options: CatalogRouterOp
   router.get('/items/search-results', async (request, response, next) => {
     try {
       const filters = itemSearchFiltersFromQuery(request.query);
-      const query = buildItemSearchResultsQuery(filters);
+      const sort = itemSearchSortFromQuery(request.query.sort);
+      const query = buildItemSearchResultsQuery(filters, sort);
       const result = await database.query(query.sql, query.params);
 
       response.json({
@@ -853,6 +854,14 @@ type ItemSearchFilters = {
   query: string;
 };
 
+const itemSearchSortOrders = {
+  popularity: 'item.owned desc nulls last',
+  title: "lower(coalesce(nullif(btrim(i.canonical_name_es), ''), nullif(btrim(i.canonical_name), ''), 'Juego sin nombre')) asc",
+  newest: 'i.created_at desc nulls last'
+};
+
+type ItemSearchSort = keyof typeof itemSearchSortOrders;
+
 type ItemSearchQueryParts = {
   addParam(value: unknown): string;
   params: unknown[];
@@ -968,13 +977,13 @@ function buildItemSummaryQuery(filters: ItemSearchFilters): { params: unknown[];
   return { params, sql };
 }
 
-function buildItemSearchResultsQuery(filters: ItemSearchFilters): { params: unknown[]; sql: string } {
+function buildItemSearchResultsQuery(filters: ItemSearchFilters, sort?: ItemSearchSort): { params: unknown[]; sql: string } {
   const { addParam, params, whereSql } = buildItemSearchQueryParts(filters);
   const limitPlaceholder = addParam(filters.limit);
   const offsetPlaceholder = addParam(filters.offset);
   let titleVariantsSql = '';
   let titleRankSql = '';
-  if (/[\p{L}\p{N}]/u.test(filters.query)) {
+  if (sort === undefined && /[\p{L}\p{N}]/u.test(filters.query)) {
     const phrase = addParam(normalizeSearchTitle(filters.query));
     // Some stored normalized titles differ from the canonical spelling.
     const canonicalQuery = filters.query.replace(/\s+/g, ' ');
@@ -1000,13 +1009,15 @@ function buildItemSearchResultsQuery(filters: ItemSearchFilters): { params: unkn
     end asc, `;
   }
 
+  const orderSql = sort ? itemSearchSortOrders[sort] : `${titleRankSql}i.canonical_name asc`;
   const sql = `
     select
       ${itemSearchResultSelect}
     from active_item i
+    ${sort === 'popularity' ? 'left join public.items item on item.id = i.id' : ''}
     ${titleVariantsSql}
     where ${whereSql.join('\n      and ')}
-    order by ${titleRankSql}i.canonical_name asc, i.id asc
+    order by ${orderSql}, i.id asc
     limit ${limitPlaceholder}
     offset ${offsetPlaceholder}
   `;
@@ -1590,6 +1601,13 @@ function itemSearchFiltersFromQuery(query: Record<string, unknown>): ItemSearchF
   }
 
   return filters;
+}
+
+function itemSearchSortFromQuery(value: unknown): ItemSearchSort | undefined {
+  const sort = firstQueryValue(value);
+  if (value === undefined) return undefined;
+  if (sort === 'popularity' || sort === 'title' || sort === 'newest') return sort;
+  throw httpError(400, 'sort must be popularity, title, or newest');
 }
 
 function optionalIntegerQueryField(value: unknown, fieldName: string, min: number, max: number): number | undefined {

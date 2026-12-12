@@ -515,6 +515,42 @@ describe('ludora service', () => {
     );
   });
 
+  it.each([
+    ['popularity', 'item.owned desc nulls last'],
+    ['title', "lower(coalesce(nullif(btrim(i.canonical_name_es), ''), nullif(btrim(i.canonical_name), ''), 'juego sin nombre')) asc"],
+    ['newest', 'i.created_at desc nulls last']
+  ])('sorts matching catalog results by %s before pagination', async (sort, order) => {
+    const query = vi.fn<Database['query']>().mockResolvedValue({ rows: [] });
+    const response = await request(createApp({ database: { query } }))
+      .get('/api/items/search-results')
+      .query({ q: 'Azul', category_ids: '7', limit: 24, offset: 24, sort });
+
+    expect(response.status).toBe(200);
+    const [rawSql, params] = query.mock.calls[0] ?? [];
+    const sql = normalizeSql(rawSql ?? '');
+    expect(params).toEqual(['%Azul%', [7], 24, 24]);
+    expect(sql).toContain("ilike $1 escape '\\'");
+    expect(sql).toContain('ic.category_id = any($2::bigint[])');
+    expect(sql).toContain(`order by ${order}, i.id asc limit $3 offset $4`);
+    if (sort === 'popularity') {
+      expect(sql).toContain('left join public.items item on item.id = i.id');
+    } else {
+      expect(sql).not.toContain('join public.items');
+    }
+    expect(sql).not.toContain('cross join lateral');
+  });
+
+  it('rejects unsupported catalog result sorting without querying the database', async () => {
+    const query = vi.fn<Database['query']>();
+    const response = await request(createApp({ database: { query } }))
+      .get('/api/items/search-results')
+      .query({ sort: 'rating' });
+
+    expect(response.status).toBe(400);
+    expect(response.body.error.message).toBe('sort must be popularity, title, or newest');
+    expect(query).not.toHaveBeenCalled();
+  });
+
   it('treats wildcard and regular expression characters as literal in canonical title ranking', async () => {
     const query = vi.fn<Database['query']>().mockResolvedValue({ rows: [] });
 
