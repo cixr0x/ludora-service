@@ -1071,6 +1071,7 @@ describe('ludora service', () => {
     expect(sql).toContain('relationship.item_a_id = parent.id');
     expect(sql).toContain('from tutorial_links tl');
     expect(sql).toContain("'store_platform', s.platform");
+    expect(sql).toContain("'affiliate_link', si.affiliate_link");
     expect(sql).toContain("'store_active', si.store_active");
     expect(sql).toContain("'is_bundle', exists");
     expect(sql).toContain('select direct_offer.id from store_items direct_offer where direct_offer.item_id = i.id');
@@ -1174,6 +1175,7 @@ describe('ludora service', () => {
     expect(sql).toContain('join stores s on s.id = si.store_id');
     expect(sql).toContain('and s.active = true');
     expect(sql).toContain('s.platform as store_platform');
+    expect(sql).toContain('si.affiliate_link');
     expect(sql).toContain('si.store_active');
     expect(sql).toContain('si.listing_status =');
     expect(sql).toContain('si.item_id = $1');

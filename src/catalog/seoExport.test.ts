@@ -10,6 +10,7 @@ describe('complete SEO export', () => {
       [{ max_id: '90' }],
       [{ id: '77', canonical_name: 'Sushi Go Party!', updated_at: '2026-09-01T00:00:00Z', categories: [] }],
       [{ item_id: '77', id: '12', store_id: '7', store_active: true, listing_status: 'LISTED',
+        affiliate_link: 'https://affiliate.example/12',
         availability: 'unknown', language: null, price: '350', currency: 'MXN',
         last_updated: '2026-09-02T00:00:00Z', last_seen_at: '2026-09-03T00:00:00Z', refreshed_date: '2026-09-01T12:00:00Z' }],
       [{ item_id: '77', id: '80', canonical_name: 'Related game' }],
@@ -24,11 +25,13 @@ describe('complete SEO export', () => {
     expect(response.body.meta).toMatchObject({ max_id: 90, export_version: 2, after_id: 0, next_after_id: 77, count: 1, limit: 200 });
     expect(response.body.data[0]).toMatchObject({
       canonical_path: '/game/77/sushi-go-party', updated_at: '2026-09-01T00:00:00Z',
-      offers: [{ id: '12', language: null, availability: 'unknown', refreshed_date: '2026-09-01T12:00:00Z' }],
+      offers: [{ id: '12', affiliate_link: 'https://affiliate.example/12', language: null,
+        availability: 'unknown', refreshed_date: '2026-09-01T12:00:00Z' }],
       related_items: [{ id: '80', canonical_name: 'Related game' }],
       expansion_items: [{ id: '81', canonical_name: 'Expansion' }]
     });
     expect(calls).toHaveLength(5);
+    expect(calls[2].sql).toContain('si.affiliate_link');
     expect(calls[2].sql).toContain('and si.store_active = true');
     expect(calls[2].sql).toContain('and s.active = true');
     expect(calls[2].sql).toContain("and translate(coalesce(si.availability, ''), U&'");

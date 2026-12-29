@@ -78,7 +78,7 @@ const exportOffersSql = `
   select membership.item_id, si.id, s.id as store_id, s.name as store_name, s.platform as store_platform,
     s.canonical_domain as store_domain, s.website_url as store_website_url, s.logo_url as store_logo_url,
     s.country as store_country, s.updated_at as store_updated_at,
-    si.source_url, si.source_listing_url, si.title as game_title, si.image_url,
+    si.source_url, si.source_listing_url, si.affiliate_link, si.title as game_title, si.image_url,
     si.price, si.raw_price, si.currency, si.availability, si.store_active, si.listing_status, si.language,
     si.last_seen_at, si.last_updated, si.refreshed_date,
     exists (select 1 from store_item_additional_items bundle_item where bundle_item.store_item_id = si.id) as is_bundle
