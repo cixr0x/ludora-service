@@ -32,6 +32,8 @@ describe('complete SEO export', () => {
     });
     expect(calls).toHaveLength(5);
     expect(calls[2].sql).toContain('si.affiliate_link');
+    expect(calls[2].sql).toContain("lower(btrim(s.platform)) = 'ml_affiliate'");
+    expect(calls[2].sql).toContain("btrim(split_part(s.website_url, ',', 1)) else s.website_url end as store_website_url");
     expect(calls[2].sql).toContain('and si.store_active = true');
     expect(calls[2].sql).toContain('and s.active = true');
     expect(calls[2].sql).toContain("and translate(coalesce(si.availability, ''), U&'");

@@ -1,5 +1,5 @@
 import type { Database } from '../db.js';
-import { publicOfferAvailabilitySql } from './offerVisibility.js';
+import { publicOfferAvailabilitySql, publicStoreWebsiteUrlSql } from './offerVisibility.js';
 
 type ExportRow = Record<string, unknown>;
 
@@ -76,7 +76,7 @@ const exportOffersSql = `
     select extra.item_id, extra.store_item_id from store_item_additional_items extra where extra.item_id = any($1::bigint[])
   )
   select membership.item_id, si.id, s.id as store_id, s.name as store_name, s.platform as store_platform,
-    s.canonical_domain as store_domain, s.website_url as store_website_url, s.logo_url as store_logo_url,
+    s.canonical_domain as store_domain, ${publicStoreWebsiteUrlSql} as store_website_url, s.logo_url as store_logo_url,
     s.country as store_country, s.updated_at as store_updated_at,
     si.source_url, si.source_listing_url, si.affiliate_link, si.title as game_title, si.image_url,
     si.price, si.raw_price, si.currency, si.availability, si.store_active, si.listing_status, si.language,

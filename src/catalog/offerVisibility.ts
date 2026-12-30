@@ -9,6 +9,10 @@ const availabilitySql = `translate(coalesce(si.availability, ''), ${whitespaceSq
 
 export const publicOfferAvailabilitySql = `${availabilitySql} !~* '^ *(unavailable|no(_|[ -]+)disponible) *$'`;
 
+// The admin store can have several discovery lists. Public clients expect a single fallback link.
+export const publicStoreWebsiteUrlSql = `case when lower(btrim(s.platform)) = 'ml_affiliate'
+  then btrim(split_part(s.website_url, ',', 1)) else s.website_url end`;
+
 export const publicInStockOfferSql = `regexp_replace(lower(btrim(${availabilitySql})), '[ -]+', '_', 'g') in (
   'available', 'in_stock', 'instock', 'disponible', 'low_stock', 'pocas_unidades'
 )`;

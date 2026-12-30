@@ -109,7 +109,8 @@ left join lateral (
           'store_name', s.name,
           'store_platform', s.platform,
           'store_domain', s.canonical_domain,
-          'store_website_url', s.website_url,
+          'store_website_url', case when lower(btrim(s.platform)) = 'ml_affiliate'
+            then btrim(split_part(s.website_url, ',', 1)) else s.website_url end,
           'store_logo_url', s.logo_url,
           'store_country', s.country,
           'source_url', si.source_url,
@@ -180,7 +181,8 @@ left join lateral (
           'store_name', s.name,
           'store_platform', s.platform,
           'store_domain', s.canonical_domain,
-          'store_website_url', s.website_url,
+          'store_website_url', case when lower(btrim(s.platform)) = 'ml_affiliate'
+            then btrim(split_part(s.website_url, ',', 1)) else s.website_url end,
           'store_logo_url', s.logo_url,
           'store_country', s.country,
           'source_url', si.source_url,

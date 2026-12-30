@@ -4,7 +4,7 @@ import type { Database } from '../db.js';
 import { discoverySeedIds, discoverySql, distinctContributions, type DiscoveryResponse } from '../catalog/discovery.js';
 import { itemSearchResultSelect, publicComplexitySql, relatedBaseGameConditions } from '../catalog/publicItem.js';
 import { guideParameters, guideSql } from '../catalog/guide.js';
-import { publicOfferAvailabilitySql } from '../catalog/offerVisibility.js';
+import { publicOfferAvailabilitySql, publicStoreWebsiteUrlSql } from '../catalog/offerVisibility.js';
 import type { EmbeddingClient } from '../embeddings.js';
 import {
   ludoscopioPlaytimeBounds,
@@ -741,7 +741,7 @@ const itemOffersLateralSql = `
           'store_name', s.name,
           'store_platform', s.platform,
           'store_domain', s.canonical_domain,
-          'store_website_url', s.website_url,
+          'store_website_url', ${publicStoreWebsiteUrlSql},
           'store_logo_url', s.logo_url,
           'store_country', s.country,
           'source_url', si.source_url,
@@ -1309,7 +1309,7 @@ const storeOffersSql = `
     s.name as store_name,
     s.platform as store_platform,
     s.canonical_domain as store_domain,
-    s.website_url as store_website_url,
+    ${publicStoreWebsiteUrlSql} as store_website_url,
     s.logo_url as store_logo_url,
     s.country as store_country,
     si.source_url,
