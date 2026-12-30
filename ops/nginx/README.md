@@ -88,40 +88,33 @@ Install the Debian module and lookup utility on the public VM:
 sudo apt-get install --no-install-recommends libnginx-mod-http-geoip2 mmdb-bin
 ```
 
-Install the database before enabling the Nginx rule. Repeat this procedure with
-new [DB-IP Country Lite](https://db-ip.com/db/lite.php) releases as they are
-published. Set `release` to the published month. The lookup checks the staged
-file and the rename replaces the database atomically. Nginx checks for database
-updates every five minutes.
+Install the refresh script and its systemd units from the public service
+checkout, then bootstrap the database before enabling the Nginx rule. The timer
+downloads the current UTC month's [DB-IP Country Lite](https://db-ip.com/db/lite.php)
+release on the fifth day at 08:30 UTC, after the daily SEO refresh is scheduled.
+Systemd catches up if the VM was offline at the scheduled time.
 
 ```bash
-(
-    set -euo pipefail
-    release=2026-12
-    work_dir=$(mktemp -d)
-    staged_db=''
-    cleanup() {
-        if [[ -n "$staged_db" ]]; then
-            sudo rm -f -- "$staged_db"
-        fi
-        rm -f -- "$work_dir/country.mmdb.gz" "$work_dir/country.mmdb"
-        rmdir -- "$work_dir"
-    }
-    trap cleanup EXIT
-
-    curl --fail --silent --show-error --location --retry 3 \
-        --output "$work_dir/country.mmdb.gz" \
-        "https://download.db-ip.com/free/dbip-country-lite-${release}.mmdb.gz"
-    gzip -dc "$work_dir/country.mmdb.gz" > "$work_dir/country.mmdb"
-    mmdblookup --file "$work_dir/country.mmdb" --ip 114.114.114.114 country iso_code | grep -q '"CN"'
-
-    sudo install -d -o root -g root -m 0755 /var/lib/ludora-geoip
-    staged_db=$(sudo mktemp /var/lib/ludora-geoip/.country.mmdb.XXXXXX)
-    sudo install -o root -g root -m 0644 "$work_dir/country.mmdb" "$staged_db"
-    sudo mv -T -- "$staged_db" /var/lib/ludora-geoip/country.mmdb
-    staged_db=''
-)
+sudo install -o root -g root -m 0755 ops/nginx/refresh-ludora-geoip.sh /usr/local/sbin/refresh-ludora-geoip
+sudo install -o root -g root -m 0644 ops/nginx/ludora-geoip-refresh.service /etc/systemd/system/ludora-geoip-refresh.service
+sudo install -o root -g root -m 0644 ops/nginx/ludora-geoip-refresh.timer /etc/systemd/system/ludora-geoip-refresh.timer
+sudo systemctl daemon-reload
+sudo systemctl start ludora-geoip-refresh.service
+sudo systemctl enable --now ludora-geoip-refresh.timer
+systemctl list-timers ludora-geoip-refresh.timer
+sudo journalctl -u ludora-geoip-refresh.service -n 30 --no-pager
 ```
+
+The journal records the release month, the country fixture checks, and the
+completed file replacement. The updater stages the download in
+`/var/lib/ludora-geoip`, checks the gzip and IPv4 and IPv6 lookups, and replaces
+`country.mmdb` atomically. Nginx checks for updates every five minutes and loads
+the replacement through its existing GeoIP2 configuration.
+
+A failed fetch or validation leaves the installed database in place. Read the
+service journal for the specific error, then rerun `sudo systemctl start
+ludora-geoip-refresh.service` when the issue is resolved. During initial setup,
+wait for a successful service run before installing the Nginx rule.
 
 Install the two includes from the public service checkout. Check the live site
 configuration checksum against the expected baseline, retain a timestamped

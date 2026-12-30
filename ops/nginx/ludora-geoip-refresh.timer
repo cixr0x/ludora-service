@@ -1,0 +1,9 @@
+[Unit]
+Description=Refresh the Ludo Radar IP-to-country database monthly
+
+[Timer]
+OnCalendar=*-*-05 08:30:00 UTC
+Persistent=true
+
+[Install]
+WantedBy=timers.target

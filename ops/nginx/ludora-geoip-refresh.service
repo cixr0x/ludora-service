@@ -1,0 +1,14 @@
+[Unit]
+Description=Refresh the Ludo Radar Nginx IP-to-country database
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+TimeoutStartSec=300
+LimitFSIZE=64M
+StateDirectory=ludora-geoip
+StateDirectoryMode=0755
+ProtectSystem=strict
+NoNewPrivileges=true
+ExecStart=/usr/local/sbin/refresh-ludora-geoip
