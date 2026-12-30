@@ -74,3 +74,74 @@ After reload, verify all of the following:
 - Requests with `Accept-Encoding: gzip` receive `Content-Encoding: gzip` and
   `Vary: Accept-Encoding` for HTML, JavaScript, CSS, and JSON.
 - WebP, JPEG, and PNG responses are not recompressed.
+
+### Mainland China country block
+
+The public site and its aliases return `403` for connections that GeoIP2 maps to
+`CN`. The rule uses Nginx's connection address on this direct-to-origin setup.
+Hong Kong, Macao, and unknown addresses follow normal routing. The legacy HTTP
+certificate challenge keeps its existing webroot handler.
+
+Install the Debian module and lookup utility on the public VM:
+
+```bash
+sudo apt-get install --no-install-recommends libnginx-mod-http-geoip2 mmdb-bin
+```
+
+Install the database before enabling the Nginx rule. Repeat this procedure with
+new [DB-IP Country Lite](https://db-ip.com/db/lite.php) releases as they are
+published. Set `release` to the published month. The lookup checks the staged
+file and the rename replaces the database atomically. Nginx checks for database
+updates every five minutes.
+
+```bash
+(
+    set -euo pipefail
+    release=2026-12
+    work_dir=$(mktemp -d)
+    staged_db=''
+    cleanup() {
+        if [[ -n "$staged_db" ]]; then
+            sudo rm -f -- "$staged_db"
+        fi
+        rm -f -- "$work_dir/country.mmdb.gz" "$work_dir/country.mmdb"
+        rmdir -- "$work_dir"
+    }
+    trap cleanup EXIT
+
+    curl --fail --silent --show-error --location --retry 3 \
+        --output "$work_dir/country.mmdb.gz" \
+        "https://download.db-ip.com/free/dbip-country-lite-${release}.mmdb.gz"
+    gzip -dc "$work_dir/country.mmdb.gz" > "$work_dir/country.mmdb"
+    mmdblookup --file "$work_dir/country.mmdb" --ip 114.114.114.114 country iso_code | grep -q '"CN"'
+
+    sudo install -d -o root -g root -m 0755 /var/lib/ludora-geoip
+    staged_db=$(sudo mktemp /var/lib/ludora-geoip/.country.mmdb.XXXXXX)
+    sudo install -o root -g root -m 0644 "$work_dir/country.mmdb" "$staged_db"
+    sudo mv -T -- "$staged_db" /var/lib/ludora-geoip/country.mmdb
+    staged_db=''
+)
+```
+
+Install the two includes from the public service checkout. Check the live site
+configuration checksum against the expected baseline, retain a timestamped
+backup, and then install the tracked site file as described above.
+
+```bash
+sudo install -o root -g root -m 0644 ops/nginx/ludora-geoip-http.conf /etc/nginx/conf.d/ludora-geoip.conf
+sudo install -o root -g root -m 0644 ops/nginx/ludora-geoip-block.conf /etc/nginx/snippets/ludora-geoip-block.conf
+backup="/etc/nginx/sites-available/ludora.before-geoip.$(date -u +%Y%m%dT%H%M%SZ)"
+sudo cp -a /etc/nginx/sites-available/ludora "$backup"
+sudo install -o root -g root -m 0644 ops/nginx/ludora.conf /etc/nginx/sites-available/ludora
+sudo nginx -t && sudo systemctl reload nginx
+```
+
+Verify that an allowed connection can fetch the homepage and public API with
+`200`, and that the HTTP and apex aliases redirect to the canonical host. Verify
+`403` from a connection mapped to `CN` or match requests in the Nginx access log
+against the installed MMDB. Test the legacy HTTP ACME path separately.
+
+For rollback, restore the backed-up site configuration, remove
+`/etc/nginx/conf.d/ludora-geoip.conf` and
+`/etc/nginx/snippets/ludora-geoip-block.conf`, run `sudo nginx -t`, and reload
+Nginx after validation succeeds.

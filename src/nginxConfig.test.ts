@@ -26,6 +26,31 @@ describe('public Nginx canonical HTTPS configuration', () => {
     );
   });
 
+  it('maps only the mainland China country code to 403 using the client connection address', () => {
+    const geoIpConfig = readFileSync(new URL('../ops/nginx/ludora-geoip-http.conf', import.meta.url), 'utf8');
+    const countryBlock = readFileSync(new URL('../ops/nginx/ludora-geoip-block.conf', import.meta.url), 'utf8');
+    expect(geoIpConfig).toContain('$ludora_country_code default=ZZ source=$remote_addr country iso_code;');
+    expect(geoIpConfig).toMatch(/map \$ludora_country_code \$ludora_block_country \{\s*default 0;\s*CN 1;\s*\}/);
+    expect(countryBlock).toMatch(/if \(\$ludora_block_country\) \{\s*return 403;\s*\}/);
+  });
+
+  it('applies the country block to public hosts and retains the legacy ACME exception', () => {
+    const countryBlockInclude = 'include /etc/nginx/snippets/ludora-geoip-block.conf;';
+    const servers = siteConfig.match(/^server \{[\s\S]*?^\}/gm) ?? [];
+    const publicServers = servers.filter((server) => !server.includes('server_name _;'));
+    expect(publicServers).toHaveLength(5);
+    expect(servers.filter((server) => server.includes(countryBlockInclude))).toEqual(publicServers);
+    for (const server of publicServers) {
+      const blockPosition = server.indexOf(countryBlockInclude);
+      if (server.includes('return 301')) {
+        expect(blockPosition).toBeLessThan(server.indexOf('return 301'));
+      }
+      if (server.includes('acme-challenge')) {
+        expect(blockPosition).toBeGreaterThan(server.indexOf('location / {'));
+      }
+    }
+  });
+
   it('returns 404 for unmatched HTTP and HTTPS hosts', () => {
     expect(siteConfig.match(/default_server/g)?.length).toBeGreaterThanOrEqual(4);
     expect(siteConfig.match(/server_name _;/g)).toHaveLength(2);
