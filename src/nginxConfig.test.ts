@@ -26,12 +26,46 @@ describe('public Nginx canonical HTTPS configuration', () => {
     );
   });
 
-  it('maps only the mainland China country code to 403 using the client connection address', () => {
+  it('maps only the mainland China country code to 403 using the effective client address', () => {
     const geoIpConfig = readFileSync(new URL('../ops/nginx/ludora-geoip-http.conf', import.meta.url), 'utf8');
     const countryBlock = readFileSync(new URL('../ops/nginx/ludora-geoip-block.conf', import.meta.url), 'utf8');
     expect(geoIpConfig).toContain('$ludora_country_code default=ZZ source=$remote_addr country iso_code;');
     expect(geoIpConfig).toMatch(/map \$ludora_country_code \$ludora_block_country \{\s*default 0;\s*CN 1;\s*\}/);
     expect(countryBlock).toMatch(/if \(\$ludora_block_country\) \{\s*return 403;\s*\}/);
+  });
+
+  it('checks zone-specific Cloudflare credentials before the GeoIP rule on public HTTPS', () => {
+    const httpsConfig = readFileSync(new URL('../ops/nginx/ludora-cloudflare-https.conf', import.meta.url), 'utf8');
+    const httpConfig = readFileSync(new URL('../ops/nginx/ludora-cloudflare-http.conf', import.meta.url), 'utf8');
+    const cloudflareInclude = 'include /etc/nginx/snippets/ludora-cloudflare-https.conf;';
+    const servers = siteConfig.match(/^server \{[\s\S]*?^\}/gm) ?? [];
+    const proxied = servers.filter((server) => server.includes(cloudflareInclude));
+
+    expect(proxied.map((server) => server.match(/server_name ([^;]+);/)?.[1])).toEqual(['www.ludoradar.mx', 'ludoradar.mx']);
+    for (const server of proxied) {
+      expect(server).toContain('listen 443 ssl;');
+      expect(server.indexOf(cloudflareInclude)).toBeLessThan(server.indexOf('include /etc/nginx/snippets/ludora-geoip-block.conf;'));
+    }
+    expect(httpsConfig).toContain('ssl_client_certificate /etc/nginx/ludora-cloudflare/client-ca.pem;');
+    expect(httpsConfig).toContain('ssl_verify_client optional;');
+    expect(httpsConfig).toContain('include /etc/nginx/ludora-cloudflare/realip.conf;');
+    expect(httpsConfig).toContain('real_ip_header CF-Connecting-IP;');
+    expect(httpsConfig).toMatch(/if \(\$ludora_unverified_cloudflare\) \{\s*return 403;\s*\}/);
+    expect(httpConfig).toMatch(/geo \$realip_remote_addr \$ludora_cloudflare_peer \{\s*default 0;\s*include \/etc\/nginx\/ludora-cloudflare\/peers\.conf;\s*\}/);
+    expect(httpConfig).toContain('map "$remote_addr,$realip_remote_addr" $ludora_cloudflare_missing_ip');
+    expect(httpConfig).toMatch(/map "\$ludora_cloudflare_peer:\$ssl_client_verify:\$ludora_cloudflare_missing_ip" \$ludora_unverified_cloudflare \{\s*default 1;\s*~\^0: 0;\s*"1:SUCCESS:0" 0;\s*\}/);
+  });
+
+  it('uses the same Cloudflare IPv4 and IPv6 ranges for client IP replacement and peer authentication', () => {
+    const realIp = readFileSync(new URL('../ops/nginx/ludora-cloudflare-realip.conf', import.meta.url), 'utf8');
+    const peers = readFileSync(new URL('../ops/nginx/ludora-cloudflare-peers.conf', import.meta.url), 'utf8');
+    const trustedRanges = Array.from(realIp.matchAll(/^set_real_ip_from (\S+);$/gm), ([, cidr]) => cidr);
+    const peerRanges = Array.from(peers.matchAll(/^(\S+) 1;$/gm), ([, cidr]) => cidr);
+
+    expect(trustedRanges.some((cidr) => cidr.includes('.'))).toBe(true);
+    expect(trustedRanges.some((cidr) => cidr.includes(':'))).toBe(true);
+    expect(trustedRanges.some((cidr) => cidr.endsWith('/0'))).toBe(false);
+    expect(peerRanges.sort()).toEqual(trustedRanges.sort());
   });
 
   it('applies the country block to public hosts and retains the legacy ACME exception', () => {

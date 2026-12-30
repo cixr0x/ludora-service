@@ -77,8 +77,9 @@ After reload, verify all of the following:
 
 ### Mainland China country block
 
-The public site and its aliases return `403` for connections that GeoIP2 maps to
-`CN`. The rule uses Nginx's connection address on this direct-to-origin setup.
+The public site and its aliases return `403` for client addresses that GeoIP2
+maps to `CN`. Nginx uses the socket address for direct traffic and the verified
+visitor address for Cloudflare-proxied HTTPS requests.
 Hong Kong, Macao, and unknown addresses follow normal routing. The legacy HTTP
 certificate challenge keeps its existing webroot handler.
 
@@ -138,3 +139,57 @@ For rollback, restore the backed-up site configuration, remove
 `/etc/nginx/conf.d/ludora-geoip.conf` and
 `/etc/nginx/snippets/ludora-geoip-block.conf`, run `sudo nginx -t`, and reload
 Nginx after validation succeeds.
+
+### Cloudflare HTTPS origin
+
+Configure `ludoradar.mx` and `www.ludoradar.mx` for **Full (strict)** and
+[zone-level Authenticated Origin Pulls](https://developers.cloudflare.com/ssl/origin-configuration/authenticated-origin-pull/set-up/zone-level/).
+Use a client certificate issued by a CA dedicated to this zone. Upload the
+client certificate and key to Cloudflare, and install only the public CA PEM on
+the origin. Keep the CA signing key outside the origin and repository. Preserve
+`CF-Connecting-IP` and leave Cloudflare's Pseudo IPv4 header overwrite disabled
+so the IPv6 visitor address reaches Nginx.
+
+Nginx checks the original peer address against Cloudflare's published IPv4 and
+IPv6 ranges. Requests from those ranges need a valid client certificate and a
+usable `CF-Connecting-IP` before application or redirect handling. Direct
+connections use their socket IP and continue to use the same GeoIP policy during
+DNS propagation. The two IP list files use the same CIDRs from
+[Cloudflare's published ranges](https://www.cloudflare.com/ips/). Update both
+lists together when Cloudflare publishes changes.
+
+Before proxying the public records, verify that Universal SSL and the zone
+client certificate are active. Cloudflare's custom rule blocks country `CN` on
+the apex and `www`, including cached responses. The Free plan rate limit matches
+`/game/` paths and exempts verified bots, with a threshold of 20 requests per
+10 seconds per IP and a 10-second block. Keep the Admin and mail records DNS only.
+
+Install the CA and includes before updating the public site configuration. Check
+the live file checksum against the deployment baseline first and set
+`zone_client_ca_pem` to the path to the public CA certificate.
+
+```bash
+sudo install -d -o root -g root -m 0755 /etc/nginx/ludora-cloudflare
+sudo install -o root -g root -m 0644 "$zone_client_ca_pem" /etc/nginx/ludora-cloudflare/client-ca.pem
+sudo install -o root -g root -m 0644 ops/nginx/ludora-cloudflare-realip.conf /etc/nginx/ludora-cloudflare/realip.conf
+sudo install -o root -g root -m 0644 ops/nginx/ludora-cloudflare-peers.conf /etc/nginx/ludora-cloudflare/peers.conf
+sudo install -o root -g root -m 0644 ops/nginx/ludora-cloudflare-http.conf /etc/nginx/conf.d/ludora-cloudflare.conf
+sudo install -o root -g root -m 0644 ops/nginx/ludora-cloudflare-https.conf /etc/nginx/snippets/ludora-cloudflare-https.conf
+backup="/etc/nginx/sites-available/ludora.before-cloudflare.$(date -u +%Y%m%dT%H%M%SZ)"
+sudo cp -a /etc/nginx/sites-available/ludora "$backup"
+sudo install -o root -g root -m 0644 ops/nginx/ludora.conf /etc/nginx/sites-available/ludora
+sudo nginx -t && sudo systemctl reload nginx
+```
+
+From an allowed IP, resolve `www.ludoradar.mx` directly to the origin and check
+that the homepage and API return `200` both with and without an injected
+`CF-Connecting-IP: 114.114.114.114`. Check the apex redirect and legacy HTTP
+certificate challenge separately. After enabling the Cloudflare proxy, exercise
+an uncached origin request with the zone certificate and confirm the expected
+visitor address in the origin access log. Verify that an authenticated
+mainland China visitor gets `403` and a Cloudflare peer without the zone
+certificate is rejected.
+
+To roll back, switch both Cloudflare records to DNS only and verify direct HTTPS.
+Restore the backed-up site file, remove `/etc/nginx/conf.d/ludora-cloudflare.conf`,
+then run `sudo nginx -t` and reload Nginx after validation succeeds.
